@@ -1,5 +1,6 @@
 import type { RawInjuryEvent, SportKey } from '../../types.js';
 import type { SportDataSource, SourceFetchReport } from './multi-source.js';
+import { describeEspnFailure } from './espn-json.js';
 import {
   type ESPNAthleteCategory,
   INJURY_KEYWORD_RE,
@@ -116,7 +117,7 @@ export class ESPNPremierLeagueNewsSource implements SportDataSource {
     try {
       const res = await fetch(PL_NEWS_URL, { headers: { Accept: 'application/json' } });
       if (!res.ok) {
-        console.warn(`[${this.name}] HTTP ${res.status} from ${PL_NEWS_URL}`);
+        console.warn(`[${this.name}] HTTP ${res.status} from ${PL_NEWS_URL} ${await describeEspnFailure(res)}`);
         this.report = { status: 'error', detail: `HTTP ${res.status}` };
         return [];
       }

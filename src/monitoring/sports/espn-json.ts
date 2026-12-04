@@ -57,11 +57,62 @@ export async function fetchEspnJson(url: string): Promise<unknown> {
     throw new TransientEspnError(`fetch failed: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (res.status === 404) return null;
-  if (!res.ok) throw new TransientEspnError(`HTTP ${res.status}`);
+  if (!res.ok) {
+    console.warn(`[espn-json] HTTP ${res.status} from ${url} ${await describeEspnFailure(res)}`);
+    throw new TransientEspnError(`HTTP ${res.status}`);
+  }
   try {
     return await res.json();
   } catch (err) {
     // A 200 whose body is not JSON is ESPN serving an error page. Not an answer.
     throw new TransientEspnError(`malformed JSON: ${err instanceof Error ? err.message : String(err)}`);
   }
+}
+
+/** Response headers worth logging when ESPN refuses us. None carry secrets. */
+const DIAGNOSTIC_HEADERS = [
+  'server',
+  'content-type',
+  'retry-after',
+  'x-reference-error',
+  'x-cache',
+  'x-akamai-request-id',
+  'cf-ray',
+  'x-served-by',
+  'via',
+  'x-amzn-errortype',
+];
+
+let egressIpLogged = false;
+
+/**
+ * One line saying WHO refused a non-OK ESPN response: the diagnostic headers
+ * plus the first 300 characters of the body. A bare "HTTP 403" cannot tell an
+ * Akamai/WAF IP block from a path rule, and the fix differs. Never throws.
+ * Consumes the body, so call it only on a response you are about to discard.
+ */
+export async function describeEspnFailure(res: Response): Promise<string> {
+  // Everything here is best-effort: a diagnostic must never turn a handled
+  // HTTP failure into a different error (test doubles carry no headers/text).
+  let headers: string[] = [];
+  let body = '';
+  try {
+    headers = DIAGNOSTIC_HEADERS.flatMap((h) => {
+      const v = res.headers?.get(h);
+      return v ? [`${h}=${v.slice(0, 120)}`] : [];
+    });
+    body = (await res.text()).replace(/\s+/g, ' ').trim().slice(0, 300);
+  } catch {
+    body = body || '<unreadable>';
+  }
+  if (!egressIpLogged) {
+    egressIpLogged = true;
+    try {
+      const r = await fetch('https://api.ipify.org', { signal: AbortSignal.timeout(5_000) });
+      console.warn(`[ESPN-diag] egress_ip=${(await r.text()).trim().slice(0, 45)}`);
+    } catch {
+      console.warn('[ESPN-diag] egress_ip=unknown');
+    }
+  }
+  return `headers{${headers.join(' ')}} body="${body}"`;
 }

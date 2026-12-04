@@ -1,5 +1,6 @@
 import type { RawInjuryEvent, SportKey } from '../../types.js';
 import type { SportDataSource, SourceFetchReport } from './multi-source.js';
+import { describeEspnFailure } from './espn-json.js';
 
 /**
  * Shared shape for ESPN's per-sport injury endpoints.
@@ -235,7 +236,7 @@ export abstract class ESPNInjurySource implements SportDataSource {
         headers: { Accept: 'application/json' },
       });
       if (!res.ok) {
-        console.warn(`[${this.name}] HTTP ${res.status} from ${this.url}`);
+        console.warn(`[${this.name}] HTTP ${res.status} from ${this.url} ${await describeEspnFailure(res)}`);
         this.report = { status: 'error', detail: `HTTP ${res.status}` };
         return [];
       }
@@ -370,7 +371,7 @@ export abstract class ESPNInjurySource implements SportDataSource {
     try {
       const res = await fetch(url, { headers: { Accept: 'application/json' } });
       if (!res.ok) {
-        console.warn(`[${this.name}] roster: HTTP ${res.status} from ${url}`);
+        console.warn(`[${this.name}] roster: HTTP ${res.status} from ${url} ${await describeEspnFailure(res)}`);
         return [];
       }
       const body = (await res.json()) as ESPNTeamsResponse;
@@ -402,7 +403,7 @@ export abstract class ESPNInjurySource implements SportDataSource {
     try {
       const res = await fetch(url, { headers: { Accept: 'application/json' } });
       if (!res.ok) {
-        console.warn(`[${this.name}] roster ${espnTeamId}: HTTP ${res.status}`);
+        console.warn(`[${this.name}] roster ${espnTeamId}: HTTP ${res.status} ${await describeEspnFailure(res)}`);
         return [];
       }
       const body = (await res.json()) as ESPNRosterResponse;
