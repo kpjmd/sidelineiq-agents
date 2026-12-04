@@ -46,6 +46,12 @@ export const GATE_WEEK1_START: IsoDate = '2026-10-04';
 export const GATE_WEEKS = 8;
 export const LOOP_GAP_CAP_MIN = 20;
 export const IMPRESSION_FREEZE_AGE_DAYS = 7;
+/**
+ * Review decision 2026-12-04 (docs/ledger-gate-review-2026-12-01.md): week 8's
+ * pass was missed, so nothing new starts until this many consecutive clean
+ * Tuesday passes after week 8.
+ */
+export const POST_GATE_CLEAN_STREAK = 3;
 
 export const GATE_THRESHOLDS = {
   tuesday_passes: 8,
@@ -364,11 +370,26 @@ export interface GateWeekRow {
   loop_n: number;
 }
 
+/**
+ * Weeks after the gate (9+). Shown only when asked for (`through_week` > 8), and
+ * never read by any cell of `gate`, which stays the weeks 1–8 verdict.
+ */
+export interface AfterGate {
+  through_week: number;
+  done: number;
+  missed: number;
+  nothing_due: number;
+  /** Consecutive DONE passes ending at the latest decided week; a miss resets it, nothing_due neither counts nor breaks. */
+  clean_pass_streak: number;
+  streak_target: number;
+}
+
 export interface GateReport {
   version: number;
   as_of: string;
   current_week: number;
   weeks: GateWeekRow[];
+  after_gate?: AfterGate;
   gate: {
     tuesday_passes: Cell<{ done: number; counted: number; nothing_due: number }>;
     resolution_cards: Cell<{ posted: number; expected: number }>;
@@ -380,17 +401,22 @@ export interface GateReport {
   };
 }
 
-export function buildGateReport(input: GateInput): GateReport {
-  const current = Math.min(GATE_WEEKS, Math.max(1, gateWeekOf(input.as_of)));
+export function buildGateReport(input: GateInput, opts: { through_week?: number } = {}): GateReport {
+  const actual = Math.max(1, gateWeekOf(input.as_of));
+  const current = Math.min(GATE_WEEKS, actual);
+  const throughWeek = Math.max(GATE_WEEKS, Math.floor(opts.through_week ?? GATE_WEEKS));
+  const shown = Math.min(throughWeek, actual);
   const weeks: GateWeekRow[] = [];
   let done = 0;
   let counted = 0;
   let nothingDue = 0;
   let cardsPosted = 0;
   let cardsExpected = 0;
+  let gateCounts = { done: 0, counted: 0, nothingDue: 0, cardsPosted: 0, cardsExpected: 0 };
+  const after = { done: 0, missed: 0, nothing_due: 0, streak: 0 };
   const asOfMs = ms(input.as_of);
 
-  for (let w = 1; w <= current; w++) {
+  for (let w = 1; w <= shown; w++) {
     const { end } = gateWeekBounds(w);
     const bound = ms(end) < asOfMs ? end : input.as_of;
     const tp = tuesdayPass(w, input.proposals, input.resolutions, input.as_of);
@@ -424,9 +450,16 @@ export function buildGateReport(input: GateInput): GateReport {
       loop_median_wall: median(weekLoops.map((l) => l.wall_min)),
       loop_n: weekLoops.length,
     });
+    if (w === current) gateCounts = { done, counted, nothingDue, cardsPosted, cardsExpected };
+    if (w > GATE_WEEKS) {
+      if (tp.status === 'done') { after.done++; after.streak++; }
+      else if (tp.status === 'missed') { after.missed++; after.streak = 0; }
+      else if (tp.status === 'nothing_due') after.nothing_due++;
+    }
   }
 
-  const last = weeks[weeks.length - 1];
+  // The gate cells read week `current` (≤ 8) whatever `through_week` showed.
+  const last = weeks[current - 1];
   const imp = compareImpressions(input.cards);
   const allLoops = input.loops.filter((l) => ms(l.published_at) <= asOfMs);
 
@@ -455,11 +488,23 @@ export function buildGateReport(input: GateInput): GateReport {
     as_of: input.as_of,
     current_week: current,
     weeks,
+    ...(throughWeek > GATE_WEEKS
+      ? {
+          after_gate: {
+            through_week: throughWeek,
+            done: after.done,
+            missed: after.missed,
+            nothing_due: after.nothing_due,
+            clean_pass_streak: after.streak,
+            streak_target: POST_GATE_CLEAN_STREAK,
+          },
+        }
+      : {}),
     gate: {
-      tuesday_passes: { value: { done, counted, nothing_due: nothingDue } },
+      tuesday_passes: { value: { done: gateCounts.done, counted: gateCounts.counted, nothing_due: gateCounts.nothingDue } },
       resolution_cards: input.resolution_cards.posts === null
         ? { not_measurable: input.resolution_cards.reason ?? 'data/ledger-resolution-cards.json unreadable' }
-        : { value: { posted: cardsPosted, expected: cardsExpected } },
+        : { value: { posted: gateCounts.cardsPosted, expected: gateCounts.cardsExpected } },
       entries: { value: last.entries },
       resolved: { value: last.resolved },
       impressions: imp.verdict === 'not_measurable' ? { not_measurable: imp.reason! } : { value: imp },

@@ -8,3 +8,6 @@ dist/
 # republish-social-orphans.ts)
 *.csv
 republish-orphans-preview.txt
+
+# ledger-short.ts output
+out/

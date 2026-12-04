@@ -8,6 +8,8 @@
  *
  *   --json                 the report as JSON
  *   --as-of=YYYY-MM-DD     the view at the end of that New York day
+ *   --through-week=N       also show weeks 9..N and the post-gate clean-pass streak
+ *                          (the gate verdicts stay the weeks 1–8 reading)
  *   --record-fixtures      write the raw responses to tests/fixtures/ledger-gate/<as-of>/
  *                          (refuses an existing directory; user ids redacted — the repo is public)
  *
@@ -22,6 +24,9 @@ import { isMCPError, extractMCPErrorMessage } from '../utils/publishing-pipeline
 import { CARD_IMPRESSIONS_KEY } from '../ledger/card-impressions.js';
 import { assembleGate, listedResolutionCards, type AssembledGate, type GateRawResponses } from '../ledger/gate-assemble.js';
 import { buildGateReport, gateWeekBounds, GATE_THRESHOLDS, GATE_WEEKS, LOOP_GAP_CAP_MIN, type Cell, type GateReport } from '../ledger/gate.js';
+
+const REVIEW_TUESDAY = '2026-12-01';
+const FOLLOW_UP_REVIEW = '2027-01-19';
 import { endOfEtDayIso, etCalendarDate, isIsoDate } from '../ledger/dates.js';
 
 const ACCOUNT_ID = '2039126663263387648'; // @Paratrosinjury, numeric id (handles change; the id does not)
@@ -172,7 +177,8 @@ function cellLine<T>(label: string, threshold: string, cell: Cell<T>, render: (v
 function render(report: GateReport, a: AssembledGate): string {
   const L: string[] = [];
   L.push(`Prognosis Ledger — 8-week review gate (gate v${report.version})`);
-  L.push(`as of ${report.as_of} · week ${report.current_week} of ${GATE_WEEKS} · review Tue 2026-12-01`);
+  const reviewed = Date.parse(report.as_of) >= Date.parse(`${REVIEW_TUESDAY}T05:00:00Z`);
+  L.push(`as of ${report.as_of} · week ${report.current_week} of ${GATE_WEEKS} · review Tue ${REVIEW_TUESDAY}${reviewed ? ` (held; see docs/ledger-gate-review-${REVIEW_TUESDAY}.md)` : ''}`);
   if (Date.now() - Date.parse(report.as_of) > 3_600_000) {
     L.push('note: a past --as-of reads X counts as they are NOW; only frozen readings stored before as_of are as-of values');
   }
@@ -211,6 +217,13 @@ function render(report: GateReport, a: AssembledGate): string {
     `${v.median_active} min active (${v.median_wall} wall, n=${v.n})`,
     v.median_active <= GATE_THRESHOLDS.loop_median_min ? 'pass' : 'above: automate card rendering first',
   ]));
+  if (report.after_gate) {
+    const ag = report.after_gate;
+    L.push('');
+    L.push(`After the gate (weeks ${GATE_WEEKS + 1}–${ag.through_week}; follow-up review Tue ${FOLLOW_UP_REVIEW}):`);
+    L.push(`  Tuesday passes: ${ag.done} done, ${ag.missed} missed, ${ag.nothing_due} nothing due`);
+    L.push(`  Clean-pass streak: ${ag.clean_pass_streak} of ${ag.streak_target} ${ag.clean_pass_streak >= ag.streak_target ? '— met: Shorts and the open-question trial may start' : '— not met: add nothing new yet'}`);
+  }
 
   L.push('');
   L.push('Cards (impressions: frozen = read once at ≥7 days; live = younger, shown, not in a median)');
@@ -248,7 +261,12 @@ async function main(): Promise<void> {
       console.error(`[GateReport] fixtures written to ${recordFixtures(raw, asOfDate ?? etCalendarDate(new Date()))}`);
     }
     const assembled = assembleGate(raw, effective);
-    const report = buildGateReport(assembled.input);
+    const throughRaw = opt('--through-week');
+    const throughWeek = throughRaw === null ? undefined : Number(throughRaw);
+    if (throughWeek !== undefined && (!Number.isInteger(throughWeek) || throughWeek < GATE_WEEKS)) {
+      throw new Error(`--through-week must be an integer ≥ ${GATE_WEEKS}, got ${throughRaw}`);
+    }
+    const report = buildGateReport(assembled.input, { through_week: throughWeek });
     if (has('--json')) console.log(JSON.stringify({ report, cards: assembled.card_rows, loops: assembled.loop_rows }, null, 2));
     else console.log(render(report, assembled));
   } finally {
