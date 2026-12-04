@@ -195,3 +195,63 @@ describe('resolution cards against recorded X posts', () => {
     expect(resolutionCardCheck(tp, [{ tuesday: '2026-10-27', x_post_id: '9', created_at: '2026-10-28T03:30:00Z' }]).status).toBe('posted');
   });
 });
+
+// The review recording (docs/ledger-gate-review-2026-12-01.md), taken 2026-12-04.
+const REVIEW = JSON.parse(
+  readFileSync(resolve(__dirname, 'fixtures/ledger-gate/2026-12-01/responses.json'), 'utf8'),
+) as GateRawResponses & { recorded_at: string };
+const REVIEW_AS_OF = '2026-12-02T05:00:00.000Z'; // end of Tue 2026-12-01 ET
+
+describe('against the 2026-12-01 review recording', () => {
+  const assembled = assembleGate(REVIEW, REVIEW_AS_OF);
+  const report = buildGateReport(assembled.input);
+
+  it('records the verdicts the review was held on', () => {
+    expect(report.current_week).toBe(8);
+    expect(report.weeks[7].tuesday).toMatchObject({ status: 'missed', due: 10, due_decided_late: 10, decisions_in_window: 0 });
+    expect(report.gate.tuesday_passes).toEqual({ value: { done: 6, counted: 7, nothing_due: 1 } });
+    expect(report.gate.resolution_cards).toEqual({ value: { posted: 3, expected: 7 } });
+    expect(report.gate.entries).toEqual({ value: 34 });
+    expect(report.gate.resolved).toEqual({ value: 90 });
+    expect(report.gate.impressions).toMatchObject({ value: { verdict: 'not_rising', early_n: 15, late_n: 11 } });
+    expect(report.after_gate).toBeUndefined();
+  });
+
+  it('through_week shows weeks past 8 and changes no gate cell', () => {
+    for (const asOf of [REVIEW_AS_OF, REVIEW.recorded_at]) {
+      const input = assembleGate(REVIEW, asOf).input;
+      const base = buildGateReport(input);
+      const ext = buildGateReport(input, { through_week: 12 });
+      expect(JSON.stringify(ext.gate)).toBe(JSON.stringify(base.gate));
+      expect(ext.weeks.slice(0, 8)).toEqual(base.weeks);
+      expect(ext.current_week).toBe(base.current_week);
+    }
+  });
+
+  it('week 9 (Tue 12-01) is not_yet at the review and done by 12-04', () => {
+    const atReview = buildGateReport(assembled.input, { through_week: 12 });
+    expect(atReview.weeks[8].tuesday.status).toBe('not_yet');
+    expect(atReview.after_gate).toMatchObject({ clean_pass_streak: 0, done: 0, missed: 0 });
+    const later = buildGateReport(assembleGate(REVIEW, REVIEW.recorded_at).input, { through_week: 12 });
+    expect(later.weeks).toHaveLength(9);
+    expect(later.weeks[8].tuesday.status).toBe('done');
+    expect(later.after_gate).toEqual({ through_week: 12, done: 1, missed: 0, nothing_due: 0, clean_pass_streak: 1, streak_target: 3 });
+  });
+
+  it('a miss after the gate resets the streak; nothing_due neither counts nor breaks it', () => {
+    const input = assembleGate(REVIEW, REVIEW.recorded_at).input;
+    // Week 9: a proposal filed before Tue 12-01 and decided a day late turns the clean pass into a miss.
+    const late = { entry_id: 'PT-TEST-001', field: 'F2', proposed_at: '2026-11-30T12:00:00Z', decided_at: '2026-12-03T12:00:00Z', decision: 'confirmed' };
+    const missed = buildGateReport({ ...input, proposals: [...input.proposals, late] }, { through_week: 12 });
+    expect(missed.weeks[8].tuesday.status).toBe('missed');
+    expect(missed.after_gate).toMatchObject({ missed: 1, clean_pass_streak: 0 });
+    // The weeks 1–8 cells are untouched by a week-9 miss.
+    expect(missed.gate.tuesday_passes).toEqual({ value: { done: 6, counted: 7, nothing_due: 1 } });
+  });
+
+  it('through_week below 8 is read as 8', () => {
+    const r = buildGateReport(assembleGate(REVIEW, REVIEW.recorded_at).input, { through_week: 3 });
+    expect(r.weeks).toHaveLength(8);
+    expect(r.after_gate).toBeUndefined();
+  });
+});
