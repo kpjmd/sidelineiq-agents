@@ -1,3 +1,4 @@
+import { describeEspnFailure } from './espn-json.js';
 // ESPN's MMA scoreboard, fetched over a rolling date window.
 //
 // Two callers with different needs read the same payload:
@@ -61,7 +62,7 @@ async function fetchScoreboardChunk(from: Date, to: Date): Promise<ScoreboardEve
   try {
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) {
-      console.warn(`[UFCScoreboard] HTTP ${res.status} for ${url}`);
+      console.warn(`[UFCScoreboard] HTTP ${res.status} for ${url} ${await describeEspnFailure(res)}`);
       return null;
     }
     const body = (await res.json()) as { events?: ScoreboardEvent[] };
