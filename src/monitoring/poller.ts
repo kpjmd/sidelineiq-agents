@@ -1864,7 +1864,7 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
             console.log(
               `[ReturnedPrecheck] ${returned.kind} mode=${mode} ${context} anchor=${returned.anchor} ` +
                 `age_days=${returned.anchor_age_days} games=${returned.games} first=${returned.first_game_date} ` +
-                `last=${returned.last_game_date} report=${returned.report_date}`,
+                `last=${returned.last_game_date} since_last=${returned.days_since_last_game} report=${returned.report_date}`,
             );
             if (mode === 'on' && returned.kind === 'skip') {
               // A thread this cycle minted has no coverage, and leaving it ACTIVE

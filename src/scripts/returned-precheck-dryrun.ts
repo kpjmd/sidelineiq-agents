@@ -25,7 +25,7 @@ import 'dotenv/config';
 import { initializeMCPClients, callTool, disconnectAll } from '../utils/mcp-client-manager.js';
 import { ESPNNFLSource } from '../monitoring/sports/espn-nfl.js';
 import { ESPNNBASource } from '../monitoring/sports/espn-nba.js';
-import { checkReturnedBeforeReport, returnedSkipMinWeeks } from '../monitoring/returned-precheck.js';
+import { checkReturnedBeforeReport, returnedSkipMaxDaysSinceLastGame, returnedSkipMinWeeks } from '../monitoring/returned-precheck.js';
 import { reportsFreshEvent } from '../agents/injury-intelligence/carryover.js';
 import type { RawInjuryEvent } from '../types.js';
 
@@ -88,8 +88,10 @@ async function main(): Promise<void> {
   let badFresh = 0;
   let badNoGame = 0;
   let badYoung = 0;
+  let badStale = 0;
   const cutoffDays = returnedSkipMinWeeks() * 7;
-  console.log(`skip cutoff=${cutoffDays}d`);
+  const maxSinceLast = returnedSkipMaxDaysSinceLastGame();
+  console.log(`skip cutoff=${cutoffDays}d max_days_since_last_game=${maxSinceLast}`);
   const counts: Record<string, number> = {};
   for (const [e, t] of pairs) {
     const d = await checkReturnedBeforeReport(e, t, null);
@@ -97,10 +99,11 @@ async function main(): Promise<void> {
     if (d.kind === 'skip' || d.kind === 'review' || d.kind === 'inform') {
       if (d.kind === 'skip' && reportsFreshEvent(e)) badFresh++;
       if (d.kind === 'skip' && d.anchor_age_days < cutoffDays) badYoung++;
+      if (d.kind === 'skip' && d.days_since_last_game > maxSinceLast) badStale++;
       if (d.games < 1) badNoGame++;
       console.log(
         `${d.kind.toUpperCase().padEnd(6)} ${e.sport} ${e.athlete_name} [${t.status}] anchor=${d.anchor} ` +
-          `(${t.injury_date_confidence}) age=${d.anchor_age_days}d games=${d.games} first=${d.first_game_date} last=${d.last_game_date} ` +
+          `(${t.injury_date_confidence}) age=${d.anchor_age_days}d games=${d.games} first=${d.first_game_date} last=${d.last_game_date} since_last=${d.days_since_last_game}d ` +
           `report=${d.report_date} :: ${e.injury_description.slice(0, 90)}`,
       );
     }
@@ -118,8 +121,8 @@ async function main(): Promise<void> {
   }
   globalThis.fetch = realFetch;
 
-  console.log(`\nmust be zero: skips_with_fresh_language=${badFresh} skips_with_no_game=${badNoGame} skips_under_cutoff=${badYoung} decisions_under_failure=${injected}`);
-  if (badFresh || badNoGame || badYoung || injected) process.exitCode = 1;
+  console.log(`\nmust be zero: skips_with_fresh_language=${badFresh} skips_with_no_game=${badNoGame} skips_under_cutoff=${badYoung} skips_with_stale_last_game=${badStale} decisions_under_failure=${injected}`);
+  if (badFresh || badNoGame || badYoung || badStale || injected) process.exitCode = 1;
 }
 
 main()
