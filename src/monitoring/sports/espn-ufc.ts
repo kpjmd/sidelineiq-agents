@@ -1,5 +1,6 @@
 import type { RawInjuryEvent, SportKey } from '../../types.js';
 import type { SportDataSource, SourceFetchReport } from './multi-source.js';
+import { espnFetch } from './espn-json.js';
 import {
   type ESPNAthleteCategory,
   resolveTaggedAthleteRef,
@@ -72,7 +73,7 @@ export class ESPNUFCSource implements SportDataSource {
 
   async fetchLatestEvents(): Promise<RawInjuryEvent[]> {
     try {
-      const res = await fetch(UFC_NEWS_URL, {
+      const res = await espnFetch(UFC_NEWS_URL, {
         headers: { Accept: 'application/json' },
       });
       if (!res.ok) {
