@@ -18,6 +18,8 @@ import {
   decideReturned,
   returnedPrecheckMode,
   returnedSkipMinWeeks,
+  returnedSkipMaxDaysSinceLastGame,
+  DEFAULT_SKIP_MAX_DAYS_SINCE_LAST_GAME,
   DEFAULT_SKIP_MIN_WEEKS,
   voidUnneededThread,
 } from '../src/monitoring/returned-precheck.js';
@@ -59,6 +61,7 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   delete process.env.RETURNED_PRECHECK_MODE;
   delete process.env.RETURNED_PRECHECK_SKIP_MIN_WEEKS;
+  delete process.env.RETURNED_PRECHECK_SKIP_MAX_DAYS_SINCE_LAST_GAME;
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -178,11 +181,42 @@ describe('decideReturned', () => {
 
   it('skips at the cutoff and informs one day short of it', () => {
     const weeks = DEFAULT_SKIP_MIN_WEEKS;
-    const g = [game('2026-01-10')];
+    const g = [game('2026-06-28')];
     // 2026-01-01 + 182 days = 2026-07-02.
     expect(weeks * 7).toBe(182);
     expect(decideReturned(g, '2026-01-01', '2026-07-02', false, weeks).kind).toBe('skip');
     expect(decideReturned(g, '2026-01-01', '2026-07-01', false, weeks).kind).toBe('inform');
+  });
+
+  // 2026-12-04 dry run: ACL tear in Oct 2025, two games after the anchor, none
+  // since. A 409-day-old game says nothing about whether he is back now.
+  it('informs, never skips, an old anchor whose last game is stale: Norman-Lott', () => {
+    const games = ['2025-10-12', '2025-10-19'].map(game);
+    expect(decideReturned(games, '2025-10-01', '2026-12-02', false)).toMatchObject({
+      kind: 'inform',
+      last_game_date: '2025-10-19',
+      days_since_last_game: 409,
+    });
+  });
+
+  it('skips an old anchor whose last game is recent: Irving, back and playing', () => {
+    const games = ['2026-10-21', '2026-10-30'].map(game);
+    expect(decideReturned(games, '2025-03-03', '2026-11-02', false)).toMatchObject({
+      kind: 'skip',
+      days_since_last_game: 3,
+    });
+  });
+
+  it('skips with the last game 28 days back and informs at 29', () => {
+    const anchor = '2025-01-01';
+    expect(DEFAULT_SKIP_MAX_DAYS_SINCE_LAST_GAME).toBe(28);
+    expect(decideReturned([game('2026-11-04')], anchor, '2026-12-02', false).kind).toBe('skip');
+    expect(decideReturned([game('2026-11-03')], anchor, '2026-12-02', false).kind).toBe('inform');
+  });
+
+  it('reads the most recent game, not the first', () => {
+    const games = ['2025-10-12', '2026-11-30'].map(game);
+    expect(decideReturned(games, '2025-10-01', '2026-12-02', false).kind).toBe('skip');
   });
 
   it('sends fresh wording to review whatever the anchor age', () => {
@@ -202,6 +236,21 @@ describe('the skip cutoff', () => {
     for (const bad of ['0', '-3', 'abc', '']) {
       process.env.RETURNED_PRECHECK_SKIP_MIN_WEEKS = bad;
       expect(returnedSkipMinWeeks()).toBe(26);
+    }
+  });
+});
+
+describe('the last-game window', () => {
+  it('defaults to 28 days', () => {
+    expect(returnedSkipMaxDaysSinceLastGame()).toBe(28);
+  });
+
+  it('takes a positive override and ignores anything else', () => {
+    process.env.RETURNED_PRECHECK_SKIP_MAX_DAYS_SINCE_LAST_GAME = '45';
+    expect(returnedSkipMaxDaysSinceLastGame()).toBe(45);
+    for (const bad of ['0', '-3', 'abc', '']) {
+      process.env.RETURNED_PRECHECK_SKIP_MAX_DAYS_SINCE_LAST_GAME = bad;
+      expect(returnedSkipMaxDaysSinceLastGame()).toBe(28);
     }
   });
 });
@@ -253,7 +302,7 @@ describe('isGatingCarryover is untouched by the wider fresh test', () => {
 });
 
 describe('voidUnneededThread', () => {
-  const hit = { kind: 'skip' as const, anchor: '2025-03-03', report_date: '2026-11-02', anchor_age_days: 609, games: 5, first_game_date: '2026-10-21', last_game_date: '2026-10-30' };
+  const hit = { kind: 'skip' as const, anchor: '2025-03-03', report_date: '2026-11-02', anchor_age_days: 609, games: 5, first_game_date: '2026-10-21', last_game_date: '2026-10-30', days_since_last_game: 3 };
 
   it("sends the literal 'system' as closed_by and says why", async () => {
     vi.mocked(callTool).mockResolvedValue({ content: [{ type: 'text', text: '{}' }] } as never);

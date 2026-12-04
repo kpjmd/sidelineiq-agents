@@ -662,10 +662,12 @@ report's local date. It reuses the detector's `loadGames`, so both agree what a 
   prompt and `returned_since_anchor` forces review. A re-injury anchored to the old date
   looks identical from here, so a physician decides. `REINJURY_RE` is separate from
   `FRESH_EVENT_RE` so that every `isGatingCarryover` decision stays as it was.
-- **Old anchor, no fresh wording: `skip`, no post.** Old means at least
-  `RETURNED_PRECHECK_SKIP_MIN_WEEKS` (default 26). A thread this cycle minted is VOIDed, so
-  it does not park as a hold. A thread that already existed is left alone.
-- **Young anchor, no fresh wording: `inform`.** The post runs and `buildReturnedSinceLine`
+- **Old anchor, recent last game, no fresh wording: `skip`, no post.** Old means at least
+  `RETURNED_PRECHECK_SKIP_MIN_WEEKS` (default 26). Recent means the last game in the window
+  is at most `RETURNED_PRECHECK_SKIP_MAX_DAYS_SINCE_LAST_GAME` (default 28) days before the
+  report. A thread this cycle minted is VOIDed, so it does not park as a hold. A thread that
+  already existed is left alone.
+- **Young anchor, or a stale last game, no fresh wording: `inform`.** The post runs and `buildReturnedSinceLine`
   tells the model the games. No forced review.
 
 **A young anchor is not skipped, because "back, then out again" is news.** The first
@@ -680,6 +682,14 @@ recovering", which is wrong for a flare. It is a request, with no check behind i
 The cutoff was set from the original dry run's 33 hits. Five prior-season anchors were
 290-350 days old (Irving's ~590). Every other anchor was 91 days old or younger, so any
 cutoff from 14 to 41 weeks splits them the same way.
+
+**"Already back" means playing now, not "played once since".** Jacob Norman-Lott (2026-12-04
+dry run, after the mode went `on`) had an anchor of 2025-10-01 and two games after it, the
+last on 2025-10-19. Then he tore his ACL and had not played since. The report was his
+activation from PUP, 409 days after that last game, and the skip would have silenced it.
+Every correct skip in that run had its last game 1 to 16 days before the report (Irving 3,
+Ingram 2, Mahomes 7, Parsons 7). Anything from 17 to 408 days splits them the same way, and
+28 leaves room for a bye and a short absence.
 
 `REINJURY_RE` no longer counts minimised swelling ("limited swelling", "no swelling") or an
 MRI with a clean result in the same sentence. Mahomes (2026-11-13) went to review as a
@@ -698,9 +708,9 @@ Build a skip memo only if shadow's `already_back=` says it is worth it.
 
 `RETURNED_PRECHECK_MODE=off|shadow|on`, default **shadow**: decides and logs, changes
 nothing. Re-verify with `src/scripts/returned-precheck-dryrun.ts`; the numbers that must be
-zero are skips with fresh wording, skips with no game, skips under the cutoff, and
-decisions under an injected 404 or 503. A physician reads the list before it goes `on`.
-The log line carries `age_days=`, and `already_back=` counts all three outcomes.
+zero are skips with fresh wording, skips with no game, skips under the cutoff, skips with a
+stale last game, and decisions under an injected 404 or 503. A physician reads the list before it goes `on`.
+The log line carries `age_days=` and `since_last=`, and `already_back=` counts all three outcomes.
 
 The detector's holds are now visible: `web_list_threads` `return_candidates: true` returns
 ACTIVE threads with `return_hold` (read from audit_log, because the md_manual guard can drop

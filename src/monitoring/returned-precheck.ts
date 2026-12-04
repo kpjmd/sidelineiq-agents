@@ -34,6 +34,14 @@ import { hasGamelog, type GamelogGame } from './sports/espn-gamelog.js';
  * The cutoff comes from the original dry run's 33 hits: five prior-season
  * anchors at 290-350 days (Irving ~590), every other one at 91 days or younger.
  *
+ * A skip also needs the LAST game to be recent: at most
+ * RETURNED_PRECHECK_SKIP_MAX_DAYS_SINCE_LAST_GAME (default 28) before the report.
+ * "Already back" means playing now. Jacob Norman-Lott (2026-12-04 dry run) played
+ * twice in October 2025 after his anchor, then tore his ACL and had not played
+ * since; a 409-day-old last game said nothing about his status 13 months later,
+ * and the skip would have silenced his return from PUP. Every correct skip in that
+ * run had a last game 1-16 days before the report. A stale last game is `inform`.
+ *
  * `skip` suppresses, so every way of not knowing passes the event
  * through: a failed read must never silence a report. That is the opposite of the
  * detector's abort-on-failure, and for the same reason: each takes the direction
@@ -57,6 +65,14 @@ export function returnedSkipMinWeeks(): number {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_SKIP_MIN_WEEKS;
 }
 
+export const DEFAULT_SKIP_MAX_DAYS_SINCE_LAST_GAME = 28;
+
+/** A skip needs the athlete's last game at most this many days before the report. */
+export function returnedSkipMaxDaysSinceLastGame(): number {
+  const n = Number(process.env.RETURNED_PRECHECK_SKIP_MAX_DAYS_SINCE_LAST_GAME);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_SKIP_MAX_DAYS_SINCE_LAST_GAME;
+}
+
 const DAY_MS = 86_400_000;
 
 /** Whole days between two YYYY-MM-DD calendar dates. */
@@ -75,6 +91,8 @@ export interface ReturnedHit {
   games: number;
   first_game_date: string;
   last_game_date: string;
+  /** Days from the last game in the window to the report; a skip needs it recent. */
+  days_since_last_game: number;
 }
 
 export type ReturnedDecision =
@@ -89,20 +107,25 @@ export function decideReturned(
   reportDate: string,
   freshReport: boolean,
   skipMinWeeks: number = DEFAULT_SKIP_MIN_WEEKS,
+  skipMaxDaysSinceLastGame: number = DEFAULT_SKIP_MAX_DAYS_SINCE_LAST_GAME,
 ): ReturnedDecision {
   // Strictly after the anchor: a game on the injury date is the one he was hurt
   // in. Strictly before the report: a same-day game may be the one being reported.
   const window = games.filter((g) => g.date > anchor && g.date < reportDate);
   if (window.length === 0) return { kind: 'not_returned' };
   const age = daysBetween(anchor, reportDate);
+  const lastGame = window[window.length - 1].date;
+  const sinceLast = daysBetween(lastGame, reportDate);
+  const skip = age >= skipMinWeeks * 7 && sinceLast <= skipMaxDaysSinceLastGame;
   return {
-    kind: freshReport ? 'review' : age >= skipMinWeeks * 7 ? 'skip' : 'inform',
+    kind: freshReport ? 'review' : skip ? 'skip' : 'inform',
     anchor,
     report_date: reportDate,
     anchor_age_days: age,
     games: window.length,
     first_game_date: window[0].date,
-    last_game_date: window[window.length - 1].date,
+    last_game_date: lastGame,
+    days_since_last_game: sinceLast,
   };
 }
 
@@ -128,7 +151,14 @@ export async function checkReturnedBeforeReport(
   try {
     const loaded = await loadGames(sport, event.espn_athlete_id, anchor, reportDate);
     if (!loaded) return { kind: 'not_applicable', reason: 'athlete_not_found' };
-    return decideReturned(loaded.games, anchor, reportDate, reportsFreshEvent(event), returnedSkipMinWeeks());
+    return decideReturned(
+      loaded.games,
+      anchor,
+      reportDate,
+      reportsFreshEvent(event),
+      returnedSkipMinWeeks(),
+      returnedSkipMaxDaysSinceLastGame(),
+    );
   } catch (err) {
     console.warn(
       `[ReturnedPrecheck] game log unavailable for ${event.athlete_name} (${sport}), ` +
