@@ -149,9 +149,14 @@ describe('season parameters', () => {
     expect(gamelogSeasonsFor('NBA', '2025-03-01', '2026-11-20')).toEqual([2025, 2026, 2027]);
   });
 
-  it('builds the URL the fixtures were recorded from', () => {
-    expect(buildGamelogUrl('NFL', '3139477', 2024)).toBe(fixture.cases['nfl-prior-season'].url);
-    expect(buildGamelogUrl('NBA', '3945274', 2026)).toBe(fixture.cases['nba-preseason-and-months'].url);
+  it('builds the path the fixtures were recorded from, on site.api.espn.com', () => {
+    // Recorded from site.web.api.espn.com; site.api.espn.com serves the identical
+    // document (checked byte-equal as parsed JSON, 2026-12-04) and is the host the
+    // Cloudflare relay is allowed through. Everything after the host must match.
+    const onSiteApi = (u: string) => u.replace('https://site.web.api.espn.com', 'https://site.api.espn.com');
+    expect(buildGamelogUrl('NFL', '3139477', 2024)).toBe(onSiteApi(fixture.cases['nfl-prior-season'].url));
+    expect(buildGamelogUrl('NBA', '3945274', 2026)).toBe(onSiteApi(fixture.cases['nba-preseason-and-months'].url));
+    expect(buildGamelogUrl('NFL', '1', 2024)).not.toContain('site.web.api');
   });
 });
 
