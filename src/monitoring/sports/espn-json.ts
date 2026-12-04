@@ -25,6 +25,61 @@
  * bad-PAGE side — the cautious direction.
  */
 
+
+// ---------------------------------------------------------------------------
+// Relay. Akamai (ESPN's CDN) answers "Access Denied" to Railway's egress range,
+// so ESPN reads can be sent through a Cloudflare Worker (ops/espn-relay).
+// ESPN_RELAY_URL unset = direct, exactly as before. Set it (plus
+// ESPN_RELAY_KEY) in Railway to switch over, unset it to switch back; no deploy.
+// ---------------------------------------------------------------------------
+
+const RELAY_HOSTS = new Set([
+  'site.api.espn.com',
+  'site.web.api.espn.com',
+  'sports.core.api.espn.com',
+  'www.espn.com',
+]);
+
+let relayWarned = false;
+
+function relayConfig(): { base: string; key: string } | null {
+  const base = process.env.ESPN_RELAY_URL?.trim().replace(/\/+$/, '');
+  if (!base) return null;
+  const key = process.env.ESPN_RELAY_KEY?.trim();
+  if (!key) {
+    // Fail toward the old behaviour, loudly: an unauthenticated relay call is a
+    // guaranteed 401, which would be worse than a direct attempt.
+    if (!relayWarned) {
+      relayWarned = true;
+      console.warn('[ESPN-relay] ESPN_RELAY_URL is set but ESPN_RELAY_KEY is not; going direct');
+    }
+    return null;
+  }
+  return { base, key };
+}
+
+/** The URL and init to actually send for an ESPN read. Pure; exported for tests. */
+export function espnRequest(url: string, init: RequestInit = {}): { url: string; init: RequestInit } {
+  const relay = relayConfig();
+  if (!relay) return { url, init };
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return { url, init };
+  }
+  if (!RELAY_HOSTS.has(u.hostname)) return { url, init };
+  const headers = new Headers(init.headers);
+  headers.set('X-Relay-Key', relay.key);
+  return { url: `${relay.base}/${u.hostname}${u.pathname}${u.search}`, init: { ...init, headers } };
+}
+
+/** `fetch` for an ESPN URL: relayed when ESPN_RELAY_URL is configured. */
+export function espnFetch(url: string, init?: RequestInit): Promise<Response> {
+  const r = espnRequest(url, init);
+  return fetch(r.url, r.init);
+}
+
 /** A read that failed, as opposed to a resource that is genuinely absent. */
 export class TransientEspnError extends Error {}
 
@@ -48,7 +103,7 @@ function timeoutMs(): number {
 export async function fetchEspnJson(url: string): Promise<unknown> {
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await espnFetch(url, {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(timeoutMs()),
     });
@@ -81,6 +136,8 @@ const DIAGNOSTIC_HEADERS = [
   'x-served-by',
   'via',
   'x-amzn-errortype',
+  'x-relay-upstream-status',
+  'x-relay-upstream-server',
 ];
 
 let egressIpLogged = false;
