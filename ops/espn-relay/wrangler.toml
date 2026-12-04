@@ -1,0 +1,5 @@
+name = "paratros-espn-relay"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+# Secret (never in this file):  npx wrangler secret put RELAY_KEY
