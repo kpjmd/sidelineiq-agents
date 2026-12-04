@@ -92,7 +92,11 @@ const KNOWN_NON_REGULAR_RE = /preseason|postseason|playoff|play-?in|exhibition|a
 
 export function buildGamelogUrl(sport: 'NFL' | 'NBA', espnAthleteId: string, season?: number): string {
   const league = GAMELOG_LEAGUE_PATH[sport];
-  const base = `https://site.web.api.espn.com/apis/common/v3/sports/${league}/athletes/${espnAthleteId}/gamelog`;
+  // site.api.espn.com serves the identical document (verified byte-equal as parsed
+  // JSON, NFL and NBA, 2026-12-04). It is NOT site.web.api.espn.com because the
+  // Cloudflare relay is refused on that host (403) while site.api.espn.com passes,
+  // and Akamai refuses Railway's own egress on both.
+  const base = `https://site.api.espn.com/apis/common/v3/sports/${league}/athletes/${espnAthleteId}/gamelog`;
   return season ? `${base}?season=${season}` : base;
 }
 
