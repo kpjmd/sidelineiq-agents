@@ -2132,6 +2132,8 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
       else if (result.status === 'pending_review') summary.pending_review++;
       else if (result.reason === 'already_pending_review') summary.review_suppressed++;
       else if (result.reason === 'rejected_recently') summary.rejection_suppressed++;
+      // The web create failed on the review path: nothing exists to review.
+      else if (result.reason === 'review_post_not_created') summary.errors++;
       else summary.skipped++;
       summary.superseded += result.superseded_post_ids?.length ?? 0;
       if (result.review_flag_failed) summary.review_unfiled++;

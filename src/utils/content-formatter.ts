@@ -145,6 +145,30 @@ export function formatRtpWindow(
     : `${label}: ${range} from injury (${injuryDate.slice(0, 10)}) \u00b7 ${elapsed} weeks elapsed \u00b7 ${minLeft}\u2013${maxLeft} weeks remaining`;
 }
 
+/**
+ * The web tool's own limit: mcp `web_create_injury_post` declares
+ * `headline: z.string().min(1).max(120)` (sidelineiq-mcp-servers
+ * src/servers/web/tools.ts). One character over fails the WHOLE create, and on
+ * the review path that left no post row and no MD queue item (Deshaun Watson,
+ * 2026-12). Change both together.
+ */
+export const HEADLINE_MAX = 120;
+
+/**
+ * Fit a model-written headline under HEADLINE_MAX. The prompt asks for it; this
+ * is the guarantee, applied after rebrandPersona (which can lengthen a headline:
+ * "OTM" becomes the brand name). Cuts at a word boundary when one is reasonably
+ * close and ends with a single-character ellipsis.
+ */
+export function fitHeadline(text: string, maxLen: number = HEADLINE_MAX): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxLen) return trimmed;
+  const room = trimmed.slice(0, maxLen - 1);
+  const lastSpace = room.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxLen * 0.6) ? room.slice(0, lastSpace) : room;
+  return cut.replace(/[\s,;:\u2014\u2013-]+$/, '') + '\u2026';
+}
+
 function truncateWithEllipsis(text: string, maxLen: number): string {
   if (text.length <= maxLen) return text;
   return text.slice(0, maxLen - 3).trimEnd() + '...';
