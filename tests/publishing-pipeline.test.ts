@@ -261,6 +261,22 @@ describe('publishInjuryPost — review filed on create', () => {
     expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('REVIEW NOT FILED'));
   });
 
+  it('a rejected create is not reported as routed to review', async () => {
+    // Deshaun Watson, 2026-12: a headline over the tool's 120-char limit. No row
+    // was created, yet the result said pending_review and the poll counted review=1.
+    respondWith({
+      isError: true,
+      content: [{ type: 'text', text: 'MCP error -32602: Input validation error: String must contain at most 120 character(s)' }],
+    });
+    const result = await publishInjuryPost(makeContent({ confidence: 0.6 }));
+
+    expect(result.status).toBe('skipped');
+    expect(result.reason).toBe('review_post_not_created');
+    expect(result.post_id).toBeUndefined();
+    expect(toolsCalled()).not.toContain('web_flag_for_md_review');
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('REVIEW POST NOT CREATED'));
+  });
+
   it('falls back to the flag call when the create did not say it filed', async () => {
     // An mcp that predates md_review_filed: status stripped, field absent.
     respondWith(createResponse({ status: 'PUBLISHED' }));

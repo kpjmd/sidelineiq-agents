@@ -962,6 +962,17 @@ export async function publishInjuryPost(
     const webResult = await publishToWeb(content, 'PENDING_REVIEW', review.reason);
     const platformResults = [webResult];
 
+    // No row means nothing was routed anywhere: no post, no md_reviews item,
+    // nothing in the MD queue. Reporting this as pending_review made the poll
+    // summary count it under review= (Deshaun Watson, 2026-12, a headline over
+    // the web tool's 120-char limit). Say so instead.
+    if (!webResult.success) {
+      console.error(
+        `[Pipeline] REVIEW POST NOT CREATED ${context} at ${new Date().toISOString()}: ${webResult.error ?? 'unknown error'}`,
+      );
+      return { status: 'skipped', reason: 'review_post_not_created', platform_results: platformResults };
+    }
+
     const reviewPostId = webResult.success ? extractWebPostId(webResult.data) : null;
     let reviewFlagFailed = false;
     if (reviewPostId) {

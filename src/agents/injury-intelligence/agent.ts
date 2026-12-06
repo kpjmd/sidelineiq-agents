@@ -19,6 +19,18 @@ import type {
   SportKey,
 } from '../../types.js';
 import { BRAND_NAME, BRAND_WINDOW_PHRASE, rebrandPersona } from '../../config/brand.js';
+import { HEADLINE_MAX, fitHeadline } from '../../utils/content-formatter.js';
+
+/** fitHeadline, logged when it actually cuts, so the over-limit rate stays visible. */
+function clampHeadline(headline: string, athlete: string): string {
+  const fitted = fitHeadline(headline);
+  if (fitted !== headline.trim()) {
+    console.warn(
+      `[Agent] HEADLINE CLAMPED ${athlete} ${headline.trim().length}→${fitted.length} at ${new Date().toISOString()}`,
+    );
+  }
+  return fitted;
+}
 
 const MODEL = 'claude-sonnet-4-6';
 
@@ -49,7 +61,7 @@ export const AGENT_TOOL = {
       },
       headline: {
         type: 'string',
-        description: 'A tight, neutral headline. No speculation.',
+        description: `A tight, neutral headline of ${HEADLINE_MAX} characters or fewer. No speculation.`,
       },
       clinical_summary: {
         type: 'string',
@@ -629,7 +641,7 @@ Follow SKILL.md exactly. Emit your final answer via the emit_injury_post tool.`;
       injury_type: injuryType,
       injury_severity: severity,
       content_type: contentType,
-      headline: rebrandPersona(String(input.headline ?? '')),
+      headline: clampHeadline(rebrandPersona(String(input.headline ?? '')), classified.athlete_name),
       clinical_summary: rebrandPersona(String(input.clinical_summary ?? '')),
       return_to_play: validatedRTP,
       source_url: raw.source_url,
@@ -780,7 +792,7 @@ Emit your final answer via the emit_injury_post tool with content_type: DEEP_DIV
       injury_type: injuryType,
       injury_severity: severity,
       content_type: 'DEEP_DIVE',
-      headline: rebrandPersona(String(toolInput.headline ?? '')),
+      headline: clampHeadline(rebrandPersona(String(toolInput.headline ?? '')), primaryAthlete),
       clinical_summary: rebrandPersona(String(toolInput.clinical_summary ?? '')),
       return_to_play: validatedRTP,
       confidence: Number.isFinite(Number(toolInput.confidence)) ? Number(toolInput.confidence) : 0,

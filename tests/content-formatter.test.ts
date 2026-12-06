@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { formatForFarcaster, formatForTwitter, formatForWeb } from '../src/utils/content-formatter.js';
+import { formatForFarcaster, formatForTwitter, formatForWeb, fitHeadline, HEADLINE_MAX } from '../src/utils/content-formatter.js';
+import { rebrandPersona } from '../src/config/brand.js';
 import type { InjuryPostContent } from '../src/types.js';
 
 function makeContent(overrides: Partial<InjuryPostContent> = {}): InjuryPostContent {
@@ -356,5 +357,37 @@ describe('ParatrOs rename — nothing that publishes names the retired persona o
     expect(text).not.toMatch(/orthotriage/i);
     expect(text).not.toMatch(/\bOTM\b/);
     expect(text).toContain('ParatrOs');
+  });
+});
+
+describe('fitHeadline — the web tool rejects a headline over 120 characters', () => {
+  it('leaves a headline at or under the limit unchanged', () => {
+    const exact = 'x'.repeat(HEADLINE_MAX);
+    expect(fitHeadline(exact)).toBe(exact);
+    expect(fitHeadline('Deshaun Watson Achilles Re-Rupture')).toBe('Deshaun Watson Achilles Re-Rupture');
+  });
+
+  it('cuts a long headline at a word boundary and marks the cut', () => {
+    const long =
+      'Deshaun Watson Suffers Season-Ending Achilles Re-Rupture During Rehab — What a Second Tear Means for a 31-Year-Old Quarterback';
+    expect(long.length).toBeGreaterThan(HEADLINE_MAX);
+    const fitted = fitHeadline(long);
+    expect(fitted.length).toBeLessThanOrEqual(HEADLINE_MAX);
+    expect(fitted.endsWith('\u2026')).toBe(true);
+    expect(long.startsWith(fitted.slice(0, -1))).toBe(true);
+    expect(long.charAt(fitted.length - 1)).toMatch(/[\s—]/);
+  });
+
+  it('hard-cuts when there is no usable space', () => {
+    const fitted = fitHeadline('y'.repeat(200));
+    expect(fitted.length).toBe(HEADLINE_MAX);
+  });
+
+  it('clamps a headline the rebrand pushed over the limit', () => {
+    const raw = 'OTM ' + 'a'.repeat(HEADLINE_MAX - 6);
+    expect(raw.length).toBeLessThanOrEqual(HEADLINE_MAX);
+    const rebranded = rebrandPersona(raw);
+    expect(rebranded.length).toBeGreaterThan(HEADLINE_MAX);
+    expect(fitHeadline(rebranded).length).toBeLessThanOrEqual(HEADLINE_MAX);
   });
 });
