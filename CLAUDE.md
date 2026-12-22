@@ -1559,6 +1559,16 @@ against the bug. Fixtures are now recorded live in
 `tests/fixtures/social-state-responses.json`. Third instance of that failure in
 this repo; see the RTP-column and `status`-field cases above.
 
+### Correcting a published article
+
+`src/scripts/correct-published-post.ts --file=data/post-corrections/<f>.json` replaces a
+PUBLISHED post's text and puts a dated public note at the top, through mcp
+`web_correct_published_post`. Dry run by default; `--apply` needs `--corrected-by=<md
+uuid>`, refuses on any New York day but the file's `publish_on`, and reads the row and
+the audit row back. It cannot re-post: ApprovalSync skips a row with a social id. It
+does not touch the thread. `web_apply_correction` only appends a line at the bottom.
+The page prints the window and percentages for DEEP_DIVE only.
+
 ### Never read posts with an unpaged `web_list_posts`
 
 `web_list_posts` defaults to `limit: 20` (max 50) over `created_at DESC`. Every
