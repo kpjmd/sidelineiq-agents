@@ -52,10 +52,10 @@ const CARRYOVER_DESIGNATION_RE = /^(PUP|NFI)\b/i;
  * Words that make a nearby date a CLINICAL date rather than a biographical or
  * scheduling one. Shared by the date-adjacency patterns below.
  */
-const INJURY_WORD =
+export const INJURY_WORD =
   '(?:injur\\w+|surger\\w+|procedure|operat\\w+|tore|torn|tear|rupture[d]?|fractur\\w+|sprain\\w*|strain\\w*|dislocat\\w+|underwent|repaired|sustained|suffered|post-?op)';
 
-const MONTHS =
+export const MONTHS =
   '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)(?:uary|ruary|ch|il|e|y|ust|ember|ober|tember)?';
 
 /**
@@ -191,7 +191,7 @@ const FRESH_EVENT_RE =
 const REINJURY_RE =
   /\bre-?(?:injur|aggravat|tear|tore)\w*|\baggravat\w+|\bsetback\b|\bflare[-\s]?up\b|\bleft\s+(?:[\w']+\s+){0,3}(?:game|contest|practice|workout)\b|\bexited\b|\bcarted\s+off\b|\bhelped\s+off\b|\b(?:did\s+not|didn't|won't|will\s+not)\s+return\b|\bnew\s+injury\b|(?<!\b(?:no|limited|minimal|little|without|less)\s)\bswelling\b|\bMRI\b(?![^.]{0,50}?\b(?:checked\s+out|came\s+back\s+(?:clean|negative|fine|normal)|clean|negative|normal|fine|no\s+(?:structural|significant|serious|major|new)|nothing)\b)/i;
 
-function reportText(event: RawInjuryEvent): string {
+export function reportText(event: RawInjuryEvent): string {
   return event.injury_description_long
     ? `${event.injury_description} ${event.injury_description_long}`
     : event.injury_description;

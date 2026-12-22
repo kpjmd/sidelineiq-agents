@@ -10,11 +10,18 @@ import type {
 import { SPORT_SOURCES } from './sports/index.js';
 import { formatSourceReports } from './sports/multi-source.js';
 import { classifyEvent } from '../agents/injury-intelligence/classifier.js';
-import { checkElapsedClaims } from '../agents/injury-intelligence/elapsed-claims.js';
+import {
+  detectMonthOnly,
+  monthOnlyDateEnabled,
+  namesDayInMonth,
+  type ApproximateDate,
+} from '../agents/injury-intelligence/approximate-date.js';
+import { checkElapsedClaims, extractElapsedClaims } from '../agents/injury-intelligence/elapsed-claims.js';
 import {
   checkReturnedBeforeReport,
   returnedPrecheckMode,
   voidUnneededThread,
+  GAMES_IN_VAGUE_WINDOW_CODE,
   RETURNED_SINCE_CODE,
 } from './returned-precheck.js';
 import { localCalendarDate } from '../agents/injury-intelligence/season-calendar.js';
@@ -31,6 +38,7 @@ import {
   assessAnchorDivergence,
   type SettledReason,
   type AnchorDivergence,
+  hasManualDate,
 } from '../agents/injury-intelligence/date-anchoring.js';
 import { resolveInjuryDate } from '../agents/injury-intelligence/date-resolution.js';
 import { carriesRtpEstimate } from '../agents/injury-intelligence/rtp-estimator.js';
@@ -801,6 +809,19 @@ export function shouldForceElapsedClaimReview(
   };
 }
 
+/** The code recorded when prose is more exact than a month-only date allows. */
+export const VAGUE_DATE_CLAIM_CODE = 'exact_claim_on_vague_date';
+
+/** Does the post state a day or an elapsed time its month-only date cannot support? */
+export function claimsExactTiming(
+  post: Pick<InjuryPostContent, 'headline' | 'clinical_summary'>,
+  approximateDate: string,
+): boolean {
+  const text = `${post.headline ?? ''}. ${post.clinical_summary ?? ''}`;
+  const month = new Date(`${approximateDate.split(/[\s-]/).slice(-2).join(' 1, ')} UTC`).getUTCMonth() + 1;
+  return extractElapsedClaims(text).length > 0 || namesDayInMonth(text, month);
+}
+
 export function addWeeksIso(baseIso: string, weeks: number): string | null {
   // baseIso may arrive as 'YYYY-MM-DD' OR a full ISO timestamp — the DB DATE
   // column comes back through MCP JSON as 'YYYY-MM-DDT00:00:00.000Z'. new Date
@@ -976,10 +997,21 @@ function assembleThreadContext(
   ];
 
   const entity = thread?.entity;
+  const injuryDate = entity?.injury_date ?? fallback.injury_date;
+  let surgeryDate = entity?.surgery_date ?? fallback.surgery_date;
+  // Surgery cannot precede the injury. An MD who corrects only the injury date
+  // leaves the old surgery date behind (Edwards: injury 10-29, surgery 10-01).
+  if (injuryDate && surgeryDate && surgeryDate.slice(0, 10) < injuryDate.slice(0, 10)) {
+    console.warn(
+      `[ThreadManager] ${event.athlete_name} (${event.sport}) — ignoring surgery_date=${surgeryDate.slice(0, 10)}, ` +
+        `which is before injury_date=${injuryDate.slice(0, 10)}`,
+    );
+    surgeryDate = null;
+  }
   return {
-    injury_date: entity?.injury_date ?? fallback.injury_date,
+    injury_date: injuryDate,
     injury_date_confidence: entity?.injury_date_confidence ?? fallback.injury_date_confidence,
-    surgery_date: entity?.surgery_date ?? fallback.surgery_date,
+    surgery_date: surgeryDate,
     surgery_confirmed: entity?.surgery_confirmed ?? fallback.surgery_confirmed,
     status: entity?.status ?? 'ACTIVE',
     // Prefer the entity's stored (established) values over this event's
@@ -1090,6 +1122,8 @@ export async function resolveThreadAndDates(
   resolvedConfidence: DateConfidence;
   /** Which path produced `resolvedConfidence`. */
   resolutionSource: 'resolver' | 'thread_settled';
+  /** Set when only a month is known. The thread context then carries no date. */
+  approximate?: ApproximateDate;
   /** Why the resolver was skipped, when it was. */
   skipReason: SettledReason | null;
   /** True when web_thread_update_dates rejected the write. */
@@ -1131,7 +1165,15 @@ export async function resolveThreadAndDates(
     }
     const settled = isSettledThreadDate(prior?.entity);
 
-    if (settled.settled && prior?.entity) {
+    // Threads dated before month-only detection hold a guessed 1st as `probable`.
+    // Resolve those again rather than trusting the guess for good.
+    const guessedFirst =
+      settled.reason === 'anchored' &&
+      monthOnlyDateEnabled() &&
+      prior?.entity?.injury_date?.slice(8, 10) === '01' &&
+      detectMonthOnly(event, prior.entity.injury_date) !== null;
+
+    if (settled.settled && prior?.entity && !guessedFirst) {
       console.log(
         `[ThreadManager] ${event.athlete_name} (${event.sport}) — entity=${entityId} ` +
           `date settled (reason=${settled.reason} injury_date=${prior.entity.injury_date ?? 'none'} ` +
@@ -1211,14 +1253,26 @@ export async function resolveThreadAndDates(
     const getRes = await callTool('web', 'web_thread_get', { entity_id: entityId });
     const thread = unwrapMCP<{ entity: ThreadEntityRow; updates: ThreadUpdateRow[] }>(getRes);
 
+    const context = assembleThreadContext(event, metadata, thread, {
+      injury_date: resolution.injury_date,
+      injury_date_confidence: resolution.injury_date_confidence,
+      surgery_date: resolution.surgery_date,
+      surgery_confirmed: resolution.surgery_confirmed,
+    });
+    // An MD's date survives the write above, so it outranks a vague one here too.
+    const approximate = hasManualDate(thread?.entity) ? undefined : resolution.approximate;
     return {
       entityId,
-      thread: assembleThreadContext(event, metadata, thread, {
-        injury_date: resolution.injury_date,
-        injury_date_confidence: resolution.injury_date_confidence,
-        surgery_date: resolution.surgery_date,
-        surgery_confirmed: resolution.surgery_confirmed,
-      }),
+      thread: approximate
+        ? {
+            ...context,
+            injury_date: null,
+            injury_date_confidence: 'unknown',
+            surgery_date: null,
+            approximate_date: approximate.label,
+          }
+        : context,
+      approximate,
       carryover,
       resolvedConfidence: resolution.injury_date_confidence,
       resolutionSource: 'resolver',
@@ -1777,7 +1831,7 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
         );
         continue;
       }
-      if (dedup.decision === 'entity_match_pass_through') {
+      if (dedup.decision === 'entity_match_pass_through' || dedup.decision === 'entity_stale_reuse') {
         console.log(
           `[Poller] ${sport} — follow-up on entity ${dedup.entityId}: ${context} (update_signal=${updateSignal})`,
         );
@@ -1857,14 +1911,15 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
           // Has this athlete already played since the date this report is being
           // anchored to? A closed thread cannot answer that: the next report
           // would only mint a new one. See returned-precheck.ts.
-          const returned = await checkReturnedBeforeReport(event, thread, resolved.skipReason);
+          const returned = await checkReturnedBeforeReport(event, thread, resolved.skipReason, resolved.approximate);
           if (returned.kind === 'skip' || returned.kind === 'review' || returned.kind === 'inform') {
             summary.already_back++;
             const mode = returnedPrecheckMode();
             console.log(
               `[ReturnedPrecheck] ${returned.kind} mode=${mode} ${context} anchor=${returned.anchor} ` +
                 `age_days=${returned.anchor_age_days} games=${returned.games} first=${returned.first_game_date} ` +
-                `last=${returned.last_game_date} since_last=${returned.days_since_last_game} report=${returned.report_date}`,
+                `last=${returned.last_game_date} since_last=${returned.days_since_last_game} report=${returned.report_date}` +
+                (returned.vague ? ` vague_date="${resolved.approximate?.label}"` : ''),
             );
             if (mode === 'on' && returned.kind === 'skip') {
               // A thread this cycle minted has no coverage, and leaving it ACTIVE
@@ -1873,7 +1928,7 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
               if (!dedup.entityId) await voidUnneededThread(resolved.entityId, event, returned);
               continue;
             }
-            if (mode === 'on' && (returned.kind === 'review' || returned.kind === 'inform')) {
+            if (mode === 'on' && !returned.vague && (returned.kind === 'review' || returned.kind === 'inform')) {
               // Both run the model, and both tell it the athlete played. Only a
               // report with fresh-injury wording also goes to a physician.
               thread = {
@@ -1886,9 +1941,10 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
               };
             }
             if (mode === 'on' && returned.kind === 'review') {
-              if (!forceMDReviewReason) forceMDReviewReason = RETURNED_SINCE_CODE;
-              else if (!forceMDReviewReason.includes(RETURNED_SINCE_CODE))
-                forceMDReviewReason = `${forceMDReviewReason},${RETURNED_SINCE_CODE}`;
+              const code = returned.vague ? GAMES_IN_VAGUE_WINDOW_CODE : RETURNED_SINCE_CODE;
+              if (!forceMDReviewReason) forceMDReviewReason = code;
+              else if (!forceMDReviewReason.includes(code))
+                forceMDReviewReason = `${forceMDReviewReason},${code}`;
             }
           }
         }
@@ -1936,6 +1992,8 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
       // chooseDateAnchor, the same function the agent uses for conflict
       // detection, so the gap and the post can never disagree about elapsed
       // time.
+      // With only a month known, no date is the honest answer, whatever OTM emitted.
+      if (thread?.approximate_date) post.injury_date = undefined;
       let dateAnchor = chooseDateAnchor(thread, post.injury_date);
       if (post.injury_date && dateAnchor && post.injury_date !== dateAnchor) {
         console.warn(
@@ -2003,6 +2061,16 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
           `[Poller] ${sport} — team timeline anchor ambiguous (annotate-only) — ${context} — ` +
             `${timelineGate.detail} (publishing; recorded in the audit trail)`,
         );
+      }
+
+      if (thread?.approximate_date && claimsExactTiming(post, thread.approximate_date)) {
+        console.warn(
+          `[Poller] ${sport} — prose states an exact date or elapsed time for ${context}, but only ` +
+            `"${thread.approximate_date}" is known — routing to MD review`,
+        );
+        if (!forceMDReviewReason) forceMDReviewReason = VAGUE_DATE_CLAIM_CODE;
+        else if (!forceMDReviewReason.includes(VAGUE_DATE_CLAIM_CODE))
+          forceMDReviewReason = `${forceMDReviewReason},${VAGUE_DATE_CLAIM_CODE}`;
       }
 
       // The prose must agree with the dates the post is about to carry.
