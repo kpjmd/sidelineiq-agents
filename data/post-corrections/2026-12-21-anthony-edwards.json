@@ -1,0 +1,17 @@
+{
+  "post_id": "5012f253-933c-4a0b-b8a5-4718630d6ccd",
+  "expected_version": 2,
+  "publish_on": "2026-12-21",
+  "correction_note": "Corrected December 21, 2026. An earlier version said Edwards had surgery on October 1, was 11 weeks post-op, and had suffered a setback after returning. That was wrong. He had surgery on October 29, after playing four games this season. We also said the procedure was undisclosed; it had been reported as an arthroscopic debridement. We regret the error and thank the readers who flagged it.",
+  "fields": {
+    "headline": "Correction: Anthony Edwards is about 7 weeks out from Oct. 29 right knee debridement, with no return date set",
+    "clinical_summary": "Anthony Edwards remains out after arthroscopic surgery on his right knee on October 29. As of December 21, he is a little over seven weeks post-op. This is his original recovery. No setback has been reported.\n\nEdwards played four games between October 21 and October 26 while dealing with right knee pain that reportedly dated back to last spring. An MRI after the October 26 game showed new damage not seen on earlier scans, and he had surgery that Thursday.\n\nThe procedure was reported as a debridement, which means removing or smoothing damaged tissue inside the joint. Recovery is usually shorter than after a repair, because there is no repaired tissue that has to heal before the knee can be loaded. The timeline still depends on what was treated. The team has not publicly detailed the damage, and cartilage involvement could lengthen the recovery.\n\nESPN reported at the time that he could miss up to two months, a mark that falls around December 29. The Timberwolves gave no timeline of their own. Being out at seven weeks is within that reported range and is not, by itself, a sign of a complication.\n\nWhat to watch: a return to full practice, how the knee responds to back-to-back days of work, and any team update on what was found. If he is still out well into January without an explanation, that would raise the question of whether the damage was more extensive than first reported.",
+    "injury_type": "Right knee arthroscopic debridement",
+    "injury_date": "2026-10-29",
+    "return_to_play_min_weeks": 4,
+    "return_to_play_max_weeks": 12,
+    "rtp_probability_week_2": 0.03,
+    "rtp_probability_week_4": 0.25,
+    "rtp_probability_week_8": 0.75
+  }
+}
