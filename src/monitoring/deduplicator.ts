@@ -5,6 +5,12 @@ import {
 } from '../utils/web-posts.js';
 import { maybeProposeReturnWatch } from './return-watch.js';
 import { getMaxEventAgeMs } from './sports/text-extraction.js';
+import {
+  canReuseStaleThread,
+  staleThreadReuseEnabled,
+  STALE_REUSE_RECENCY_DAYS,
+} from './stale-thread.js';
+import type { SettledDateThread } from '../agents/injury-intelligence/date-anchoring.js';
 import type { RawInjuryEvent } from '../types.js';
 import type {
   ExtractedInjuryMetadata,
@@ -162,6 +168,7 @@ export interface DedupResult {
   decision?:
     | 'entity_match_skip'
     | 'entity_match_pass_through'
+    | 'entity_stale_reuse'
     | 'entity_match_same_source'
     | 'entity_miss'
     | 'fallback_24h'
@@ -278,6 +285,31 @@ async function fallbackDedup(event: RawInjuryEvent): Promise<DedupResult> {
   }
 }
 
+/** An open thread for this same injury that aged out of the 21-day window. */
+async function findStaleThread(
+  event: RawInjuryEvent,
+  bodyPart: string | null | undefined,
+  find: (recencyDays: number) => Promise<MatchingEntityResponse | null>,
+): Promise<MatchingEntityResponse | null> {
+  try {
+    const older = await find(STALE_REUSE_RECENCY_DAYS);
+    if (!older?.matched || !older.entity_id) return null;
+    const row = unwrap<{ entity?: SettledDateThread & { body_part?: string | null; status?: string } }>(
+      await callTool('web', 'web_thread_get', { entity_id: older.entity_id }),
+    );
+    const verdict = await canReuseStaleThread(event, row?.entity, bodyPart);
+    console.log(
+      `[Dedup] ${event.athlete_name} (${event.sport}): older open thread ${older.entity_id} ` +
+        `(injury_date=${row?.entity?.injury_date ?? 'none'}) ${verdict.reuse ? 'reused' : 'not reused'} reason=${verdict.reason}`,
+    );
+    return verdict.reuse ? older : null;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn(`[Dedup] older-thread lookup failed for ${event.athlete_name}: ${message}`);
+    return null;
+  }
+}
+
 // Entity-aware dedup. Asks the DB whether an active injury entity matching
 // (player_id, body_part, laterality, injury_type) exists within 21 days.
 // On match: append an injury_updates row tracking the new source report and
@@ -297,18 +329,32 @@ async function entityAwareDedup(
 
   // Fall back to the source's own flag when the caller computed nothing, so
   // that a caller predating the classifier signal behaves exactly as before.
-  const isUpdate = context.isUpdate ?? Boolean(event.is_update);
+  let isUpdate = context.isUpdate ?? Boolean(event.is_update);
 
   const meta = context.metadata;
-  const match = unwrap<MatchingEntityResponse>(
-    await callTool('web', 'web_find_matching_entity', {
-      player_id: player.player_id,
-      body_part: meta.primary_body_part ?? undefined,
-      laterality: meta.laterality,
-      injury_type: meta.injury_type_hint ?? undefined,
-      recency_days: 21,
-    }),
-  );
+  const find = async (recencyDays: number) =>
+    unwrap<MatchingEntityResponse>(
+      await callTool('web', 'web_find_matching_entity', {
+        player_id: player.player_id,
+        body_part: meta.primary_body_part ?? undefined,
+        laterality: meta.laterality,
+        injury_type: meta.injury_type_hint ?? undefined,
+        recency_days: recencyDays,
+      }),
+    );
+  let match = await find(21);
+  let staleReuse = false;
+
+  if (!match?.matched && staleThreadReuseEnabled()) {
+    const older = await findStaleThread(event, meta.primary_body_part, find);
+    if (older) {
+      match = older;
+      staleReuse = true;
+      // The first report in three weeks is an update on this thread. It used to
+      // publish under a new thread, so suppressing it here would lose the story.
+      isUpdate = true;
+    }
+  }
 
   if (!match || !match.matched || !match.entity_id) {
     return { isDuplicate: false, decision: 'entity_miss' };
@@ -393,7 +439,7 @@ async function entityAwareDedup(
       entityId: match.entity_id,
       matchedBodyPart: match.body_part,
       matchedLaterality: match.laterality,
-      decision: 'entity_match_pass_through',
+      decision: staleReuse ? 'entity_stale_reuse' : 'entity_match_pass_through',
     };
   }
 

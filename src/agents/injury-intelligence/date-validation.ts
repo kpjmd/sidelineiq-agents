@@ -55,7 +55,8 @@ export type DateViolationCode =
   | 'injury_date_absurdly_old'
   | 'surgery_before_injury'
   | 'surgery_injury_year_apart'
-  | 'confidence_without_date';
+  | 'confidence_without_date'
+  | 'date_month_only';
 
 export interface ResolvedDates {
   injury_date: string | null;

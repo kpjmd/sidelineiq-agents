@@ -404,6 +404,9 @@ export interface InjuryThreadContext {
   // Set only when the returned-precheck found games played since injury_date and
   // the report still describes something new. See returned-precheck.ts.
   returned_since?: ReturnedSince;
+  // Set when the source names only a month ("late October 2026"). injury_date and
+  // surgery_date are null then: there is no day to measure from.
+  approximate_date?: string;
   // Oldest→newest reported timelines for this injury (includes the current event).
   prior_timelines: Array<{
     reported_weeks: number | null;
@@ -462,7 +465,7 @@ export async function processInjuryEvent(
       ? `[INJURY THREAD CONTEXT]
 This athlete has an existing tracked injury thread for this injury.
 Resolved injury date: ${thread.injury_date ?? 'not yet resolved'} (confidence: ${thread.injury_date_confidence})
-${establishedSide ? `Established injury: ${establishedSide} (from prior reporting on this thread). Do not contradict this side without an explicit correction signal in the new source (e.g., "corrected to left wrist", "previously misreported").\n` : ''}${thread.surgery_date ? `Surgery date: ${thread.surgery_date}${thread.surgery_confirmed ? ' (confirmed)' : ' (unconfirmed)'}\n` : ''}${elapsedLine ? `${elapsedLine}\n` : ''}${
+${thread.approximate_date ? `Only an approximate date is known: ${thread.approximate_date}. Refer to it in exactly those words. Do not give a calendar day, do not state weeks or months since the injury or surgery, and omit injury_date.\n` : ''}${establishedSide ? `Established injury: ${establishedSide} (from prior reporting on this thread). Do not contradict this side without an explicit correction signal in the new source (e.g., "corrected to left wrist", "previously misreported").\n` : ''}${thread.surgery_date ? `Surgery date: ${thread.surgery_date}${thread.surgery_confirmed ? ' (confirmed)' : ' (unconfirmed)'}\n` : ''}${elapsedLine ? `${elapsedLine}\n` : ''}${
           thread.returned_since
             ? `${buildReturnedSinceLine(thread.returned_since)}\n`
             : ''
@@ -584,7 +587,7 @@ Follow SKILL.md exactly. Emit your final answer via the emit_injury_post tool.`;
     // with — chosen here rather than in the poller, which used to pick it only
     // AFTER this function had already returned its verdict.
     const conflictAnchor: ConflictAnchor = {
-      injury_date: chooseDateAnchor(thread, injuryDate),
+      injury_date: thread?.approximate_date ? null : chooseDateAnchor(thread, injuryDate),
     };
 
     if (teamTimelineWeeks !== undefined) {

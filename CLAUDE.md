@@ -526,6 +526,29 @@ reanchor rows across 13 threads converged on nothing.
 behaviour without a deploy. Observable: `date_settled=` in the poll summary. Re-verify with
 `src/scripts/date-resolution-dryrun.ts`.
 
+### A month is not a date, and an open thread does not expire
+
+Anthony Edwards, 2026-12-21: ESPN said "surgery in late October", the resolver wrote
+2026-10-01 at `probable`, and the post claimed 11 weeks post-op and a setback. The
+surgery was 10-29, and his four games (Oct 21-26) came before it. An open thread already
+held 10-27, but it was past the 21-day matching window.
+
+- **`approximate-date.ts`** holds a month-only date at `possible`, so the web search runs.
+  A searched day counts only inside the source's own window and never on the 1st. Still
+  vague: the thread context carries `approximate_date` and NO date, OTM's own date is
+  ignored, and an exact claim in prose forces `exact_claim_on_vague_date`. A stored
+  non-MD 1st is re-resolved when the text is month-only. `MONTH_ONLY_DATE_MODE=off`.
+- **Games inside a vague window force review** (`games_in_vague_date_window`) and are
+  never described to the model as a return. Only a game after the whole window is one.
+- **`stale-thread.ts`** reuses an ACTIVE thread past 21 days when the body part matches,
+  its date is settled, the wording is not fresh, and the game log shows no game since.
+  Not knowing opens a new thread. The report passes through as an update
+  (`entity_stale_reuse`). NFL and NBA only. `STALE_THREAD_REUSE_MODE=off`.
+- **A surgery date before the injury date is ignored** in the thread context. The Threads
+  tab now edits both.
+
+Re-verify with `src/scripts/vague-date-dryrun.ts`; its last line must be zero.
+
 ### The year is the largest single date error, and it fails silently
 
 There was **no year logic anywhere** — one clause in the confidence ladder ("with an

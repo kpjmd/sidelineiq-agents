@@ -1,5 +1,6 @@
 import type { RawInjuryEvent } from '../types.js';
 import { reportsFreshEvent } from '../agents/injury-intelligence/carryover.js';
+import type { ApproximateDate } from '../agents/injury-intelligence/approximate-date.js';
 import { localCalendarDate } from '../agents/injury-intelligence/season-calendar.js';
 import type { InjuryThreadContext } from '../agents/injury-intelligence/agent.js';
 import { callTool } from '../utils/mcp-client-manager.js';
@@ -56,6 +57,8 @@ export function returnedPrecheckMode(): ReturnedPrecheckMode {
 }
 
 export const RETURNED_SINCE_CODE = 'returned_since_anchor';
+/** Games inside a month-only window: before or after the injury, nobody can say. */
+export const GAMES_IN_VAGUE_WINDOW_CODE = 'games_in_vague_date_window';
 
 export const DEFAULT_SKIP_MIN_WEEKS = 26;
 
@@ -93,6 +96,8 @@ export interface ReturnedHit {
   last_game_date: string;
   /** Days from the last game in the window to the report; a skip needs it recent. */
   days_since_last_game: number;
+  /** The games fall inside a month-only date window, so their order is unknown. */
+  vague?: boolean;
 }
 
 export type ReturnedDecision =
@@ -133,25 +138,28 @@ export async function checkReturnedBeforeReport(
   event: RawInjuryEvent,
   thread: Pick<InjuryThreadContext, 'injury_date' | 'injury_date_confidence'>,
   skipReason: string | null,
+  approximate?: ApproximateDate,
 ): Promise<ReturnedDecision> {
   const mode = returnedPrecheckMode();
   if (mode === 'off') return { kind: 'not_applicable', reason: 'mode_off' };
   const sport = event.sport;
   if (!hasGamelog(sport)) return { kind: 'not_applicable', reason: 'sport_without_gamelog' };
   if (!event.espn_athlete_id) return { kind: 'not_applicable', reason: 'no_espn_athlete_id' };
-  const anchor = thread.injury_date?.slice(0, 10);
+  // With a month-only date, only a game after the whole window is certainly after
+  // the injury.
+  const anchor = approximate ? approximate.end : thread.injury_date?.slice(0, 10);
   if (!anchor) return { kind: 'not_applicable', reason: 'no_anchor' };
   // A guessed date cannot say the athlete played AFTER the injury. An MD's date
   // can, at whatever confidence the MD chose to record.
-  if (skipReason !== 'md_manual' && !ANCHORED_CONFIDENCE.has(thread.injury_date_confidence)) {
+  if (!approximate && skipReason !== 'md_manual' && !ANCHORED_CONFIDENCE.has(thread.injury_date_confidence)) {
     return { kind: 'not_applicable', reason: 'date_not_anchored' };
   }
 
   const reportDate = localCalendarDate(event.reported_at, sport).date;
   try {
-    const loaded = await loadGames(sport, event.espn_athlete_id, anchor, reportDate);
+    const loaded = await loadGames(sport, event.espn_athlete_id, approximate?.start ?? anchor, reportDate);
     if (!loaded) return { kind: 'not_applicable', reason: 'athlete_not_found' };
-    return decideReturned(
+    const decision = decideReturned(
       loaded.games,
       anchor,
       reportDate,
@@ -159,6 +167,25 @@ export async function checkReturnedBeforeReport(
       returnedSkipMinWeeks(),
       returnedSkipMaxDaysSinceLastGame(),
     );
+    if (!approximate || decision.kind !== 'not_returned') return decision;
+    // Edwards: "surgery in late October", games Oct 21-26. They came BEFORE the
+    // surgery, and read as a comeback once the date was guessed as Oct 1.
+    const inside = loaded.games.filter(
+      (g) => g.date >= approximate.start && g.date <= approximate.end && g.date < reportDate,
+    );
+    if (inside.length === 0) return decision;
+    const last = inside[inside.length - 1].date;
+    return {
+      kind: 'review',
+      vague: true,
+      anchor: approximate.start,
+      report_date: reportDate,
+      anchor_age_days: daysBetween(approximate.start, reportDate),
+      games: inside.length,
+      first_game_date: inside[0].date,
+      last_game_date: last,
+      days_since_last_game: daysBetween(last, reportDate),
+    };
   } catch (err) {
     console.warn(
       `[ReturnedPrecheck] game log unavailable for ${event.athlete_name} (${sport}), ` +

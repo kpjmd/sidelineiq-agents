@@ -20,6 +20,12 @@ import type { RawInjuryEvent } from '../../types.js';
 import type { ResolvedPlayerInfo, ExtractedInjuryMetadata } from './fact-validator.js';
 import { buildCalendarBlock } from './season-calendar.js';
 import { validateResolvedDates, type DateViolationCode } from './date-validation.js';
+import {
+  detectMonthOnly,
+  monthOnlyDateEnabled,
+  pinsDown,
+  type ApproximateDate,
+} from './approximate-date.js';
 import { recordLlmUsage, type LlmUsageLike } from '../../utils/llm-usage.js';
 
 const MODEL = 'claude-sonnet-4-6';
@@ -122,6 +128,8 @@ export interface DateResolutionResult {
    * already routes through the existing gates.
    */
   violations: DateViolationCode[];
+  /** Set when the best available date is only a month. See approximate-date.ts. */
+  approximate?: ApproximateDate;
 }
 
 // Minimal structural type so tests can inject a fake without pulling the full
@@ -169,8 +177,8 @@ ${DATE_ANCHORING_SHARED}
 
 CONFIDENCE TIERS (set injury_date_confidence):
 - confirmed = an explicit calendar date stated by the team or a Tier-1 credentialed reporter (Shams, Woj, Rapoport, Pelissero, Schefter equivalent).
-- probable = a relative reference ("Wednesday", "yesterday", "today") resolvable against the report date, OR "underwent surgery [month]" whose year is fixed by the CALENDAR REFERENCE block. A month whose year you had to infer is 'probable' at best, never 'confirmed'.
-- possible = only a vague window ("a few weeks ago", "earlier this season").
+- probable = a relative reference ("Wednesday", "yesterday", "today") resolvable against the report date. A stated month and day whose year you had to infer is 'probable' at best, never 'confirmed'.
+- possible = only a vague window ("a few weeks ago", "earlier this season"), INCLUDING a month with no day ("underwent surgery in October", "in late October"). Never present the 1st of the month as if it were the reported day.
 - unknown = no usable date anchor at all.
 - For a FEED-kind source, the row's own timestamp NEVER justifies 'probable' or 'confirmed' on its own — textual corroboration in the source narrative is required. A carryover with no resolvable original date is 'unknown', not a confident guess at the report date.
 
@@ -301,6 +309,28 @@ function toResult(
 }
 
 /**
+ * Hold a month-only date at `possible`. The injury date stays for the MD to see.
+ * The surgery date is removed, because it carries no confidence of its own and
+ * every reader takes it as exact.
+ */
+function capMonthOnly(
+  result: DateResolutionResult,
+  approx: ApproximateDate,
+  surgeryOnly: boolean,
+): DateResolutionResult {
+  return {
+    ...result,
+    surgery_date: null,
+    injury_date_confidence:
+      !surgeryOnly && ['probable', 'confirmed'].includes(result.injury_date_confidence)
+        ? 'possible'
+        : result.injury_date_confidence,
+    violations: [...result.violations, 'date_month_only'],
+    ...(surgeryOnly ? {} : { approximate: approx }),
+  };
+}
+
+/**
  * Resolve the injury/surgery date for an athlete injury event.
  *
  * Pass 1 reads the source only. If confidence is probable/confirmed it returns
@@ -332,7 +362,13 @@ export async function resolveInjuryDate(
   recordLlmUsage(input.event.sport, 'resolver_pass1', pass1.usage);
 
   const pass1Emit = extractEmit(pass1.content ?? []);
-  const pass1Result = toResult(pass1Emit, apiSource, false, input.today);
+  let pass1Result = toResult(pass1Emit, apiSource, false, input.today);
+
+  const monthOnly = monthOnlyDateEnabled();
+  const injuryApprox = monthOnly ? detectMonthOnly(input.event, pass1Result.injury_date) : null;
+  const surgeryApprox = monthOnly ? detectMonthOnly(input.event, pass1Result.surgery_date) : null;
+  if (injuryApprox) pass1Result = capMonthOnly(pass1Result, injuryApprox, false);
+  else if (surgeryApprox) pass1Result = capMonthOnly(pass1Result, surgeryApprox, true);
 
   if (
     pass1Result.injury_date_confidence === 'probable' ||
@@ -376,5 +412,17 @@ export async function resolveInjuryDate(
   const pass2Emit = extractEmit(allBlocks);
   const sources = [...apiSource, ...extractSearchSources(allBlocks)];
   // Fall back to Pass 1's emit if Pass 2 never emitted (e.g. exhausted continuations).
-  return toResult(pass2Emit ?? pass1Emit, sources, true, input.today);
+  const pass2Result = toResult(pass2Emit ?? pass1Emit, sources, true, input.today);
+  if (!monthOnly) return pass2Result;
+
+  // The search was run to find the day. Accept its answer only if it did.
+  const vague = injuryApprox ?? detectMonthOnly(input.event, pass2Result.injury_date);
+  if (vague) {
+    const found =
+      sources.some((s) => s.stage === 'web_search') &&
+      ['probable', 'confirmed'].includes(pass2Result.injury_date_confidence) &&
+      pinsDown(vague, pass2Result.injury_date, pass2Result.surgery_date);
+    return found ? pass2Result : capMonthOnly(pass2Result, vague, false);
+  }
+  return pass2Result;
 }
