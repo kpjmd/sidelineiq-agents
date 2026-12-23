@@ -5,7 +5,8 @@
  *   npx tsx src/scripts/ledger-scoreboard.ts                 # human report from the prod ledger
  *   npx tsx src/scripts/ledger-scoreboard.ts --json          # the full report as JSON
  *   npx tsx src/scripts/ledger-scoreboard.ts --csv=out.csv   # the raw export, recomputable
- *   npx tsx src/scripts/ledger-scoreboard.ts --since=2026-10-06   # resolution-card window
+ *   npx tsx src/scripts/ledger-scoreboard.ts --since=2026-10-06   # card window from midnight ET that day
+ *       (default: since the previous card in data/ledger-resolution-cards.json was posted)
  *   npx tsx src/scripts/ledger-scoreboard.ts --emit-fixture  # APPEND a live case to
  *       tests/fixtures/ledger-scoring-cases.json (never edits an existing case;
  *       refuses when nothing has resolved, or when the identical case exists)
@@ -20,7 +21,8 @@ import { initializeMCPClients, callTool, isServerAvailable, disconnectAll } from
 import { isMCPError, extractMCPErrorMessage } from '../utils/publishing-pipeline.js';
 import { buildScoreboardReport, ledgerCsv, type LedgerExportPayload } from '../ledger/scoreboard.js';
 import { BRIER_FIELDS, LEDGER_SCORING_VERSION, SCOREBOARD_LINE_MIN_N, summarizeLedger, type ScoreboardSummary } from '../ledger/scoring.js';
-import { addDays, etCalendarDate, isIsoDate } from '../ledger/dates.js';
+import { etCalendarDate, isIsoDate } from '../ledger/dates.js';
+import { defaultCardWindow, readResolutionCardFile, windowFromDate } from '../ledger/card-window.js';
 
 const FIXTURE = resolve(process.cwd(), 'tests/fixtures/ledger-scoring-cases.json');
 const argv = process.argv.slice(2);
@@ -111,8 +113,8 @@ async function main(): Promise<void> {
   const today = etCalendarDate(new Date());
   const sinceArg = opt('--since');
   if (sinceArg && !isIsoDate(sinceArg)) throw new Error('--since must be YYYY-MM-DD');
-  const since = sinceArg ?? addDays(today, -7);
-  const report = buildScoreboardReport(payload, today, since);
+  const window = sinceArg ? windowFromDate(sinceArg) : defaultCardWindow(readResolutionCardFile(), today);
+  const report = buildScoreboardReport(payload, today, window);
 
   const csvPath = opt('--csv');
   if (csvPath) {
@@ -131,7 +133,7 @@ async function main(): Promise<void> {
   if (s.entries_scored < SCOREBOARD_LINE_MIN_N) console.log(`card line withheld: ${s.entries_scored} < ${SCOREBOARD_LINE_MIN_N} entries scored`);
   else console.log(`card line: ${report.scoreboard_line}`);
   printBoards(s);
-  console.log(`\n─── Resolution card text (confirmed since ${since}) ───\n${report.resolution_card_text}`);
+  console.log(`\n─── Resolution card text (confirmed since ${window.from}, ${window.source}${window.previous_card_id ? ` ${window.previous_card_id}` : ''}) ───\n${report.resolution_card_text}`);
   console.log(`\n─── Scoreboard card text ───\n${report.scoreboard_card_text}`);
 }
 

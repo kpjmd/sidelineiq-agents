@@ -98,6 +98,7 @@ describe('routes', () => {
     },
     envIngestMode: () => 'on',
     exportLedger: async () => JSON.parse(JSON.stringify({ ...recordedExport(), resolutions: recordedExport().resolutions })) as LedgerExportPayload,
+    resolutionCardFile: () => null,
     now: () => new Date('2026-10-07T18:00:00Z'),
   };
   const app = express();

@@ -5,6 +5,7 @@
  * CSV and the card text and nothing that changes a number.
  */
 import { type ScoringForecastRow, type ScoringResolutionRow, scoreboardLine, summarizeLedger, type ScoreboardSummary } from './scoring.js';
+import type { CardWindow } from './card-window.js';
 import { buildResolutionCardText, buildScoreboardCardText, type CardResolutionRow } from './card-text.js';
 
 export interface LedgerExportPayload {
@@ -24,7 +25,7 @@ export interface ScoreboardReport {
 
 const published = (p: LedgerExportPayload) => p.forecasts.filter((f) => f.status === undefined || f.status === 'published');
 
-export function buildScoreboardReport(payload: LedgerExportPayload, asOf: string, resolutionsSince: string): ScoreboardReport {
+export function buildScoreboardReport(payload: LedgerExportPayload, asOf: string, resolutionsSince: CardWindow | string): ScoreboardReport {
   const forecasts = published(payload);
   const summary = summarizeLedger(forecasts, payload.resolutions as ScoringResolutionRow[]);
   return {

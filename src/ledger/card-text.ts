@@ -9,6 +9,7 @@
  * confirmed resolution row and the scoring helper; every fixed string comes
  * from copy.ts.
  */
+import { type CardWindow, windowFromDate } from './card-window.js';
 import { LEDGER_COPY } from './copy.js';
 import { LEDGER_FIELD_SPECS, type LedgerField } from './fields.js';
 import {
@@ -27,11 +28,9 @@ export interface CardResolutionRow extends ScoringResolutionRow {
 }
 
 const pct = (p: number) => `${Math.round(p * 100)}%`;
-const dateOf = (v: string | Date | null | undefined): string | null => {
-  if (v === null || v === undefined) return null;
-  const ms = v instanceof Date ? v.getTime() : Date.parse(String(v));
-  return Number.isNaN(ms) ? null : new Date(ms).toISOString().slice(0, 10);
-};
+/** NaN when absent or unreadable, which no window comparison admits. */
+const instantOf = (v: string | Date | null | undefined): number =>
+  v instanceof Date ? v.getTime() : Date.parse(String(v ?? ''));
 
 /** The actual, in words. */
 export function outcomeWords(field: LedgerField, outcome: number): string {
@@ -53,17 +52,20 @@ function staticFooter(): string[] {
 }
 
 /**
- * Resolutions confirmed on or after `since` (YYYY-MM-DD, by confirmed_at),
+ * Resolutions confirmed inside the window (card-window.ts; a bare YYYY-MM-DD is
+ * midnight in New York),
  * each as "entry · field · forecast · actual". The forecast printed is v1 —
  * the headline board — with the latest-before-freeze revision beside it when
  * one counted and differs.
  */
-export function buildResolutionCardText(forecasts: ScoringForecastRow[], resolutions: CardResolutionRow[], since: string): string {
+export function buildResolutionCardText(forecasts: ScoringForecastRow[], resolutions: CardResolutionRow[], window: CardWindow | string): string {
+  const { from, since } = typeof window === 'string' ? windowFromDate(window) : window;
+  const fromMs = Date.parse(from);
   const summary = summarizeLedger(forecasts, resolutions);
   const obs = new Map(summary.observations.map((o) => [`${o.entry_id}|${o.field}`, o]));
   const inWindow = resolutions
     .filter((r) => r.status === 'resolved' || r.status === 'void')
-    .filter((r) => (dateOf(r.confirmed_at) ?? '') >= since)
+    .filter((r) => instantOf(r.confirmed_at) >= fromMs)
     .sort((a, b) => a.entry_id.localeCompare(b.entry_id) || a.field.localeCompare(b.field));
 
   const lines: string[] = [`${LEDGER_COPY.resolution_card_heading} (since ${since})`, ''];
