@@ -1870,6 +1870,12 @@ from the definitions in `src/ledger/gate.ts`, which the report prints. The revie
   the pass and never folded into it, so weeks 2–5 (no card posted, none tracked) keep
   the `done` they were recorded under and read `not_listed`. A card counts when X
   returns the id created in [Mon 18:00 ET, week end). Only counted passes expect one.
+- **The resolution card's window opens at the instant the previous card was posted**
+  (`src/ledger/card-window.ts`, read from the X post id), never on a date. Date windows
+  repeated 15 of 23 lines on the live 2026-12-15 card: an evening pass in New York is
+  already the next day in UTC. So **list each card in the tracker and merge it before the
+  next pass**: production reads the deployed file, and a missing card opens the window one
+  card too early (the heading's date shows it). An explicit `since` is midnight New York.
 - **`web_export_ledger` carries no proposals.** Use `web_list_ledger_proposals`, which
   defaults to `pending`, so call it once per decision.
 - **Impressions are cumulative**, so each Tier 1 card is read ONCE at ≥7 days old and
