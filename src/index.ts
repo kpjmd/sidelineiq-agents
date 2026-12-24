@@ -16,6 +16,7 @@ import {
   runReturnDetectCycle,
 } from './monitoring/return-detector.js';
 import { startMetricsSnapshot, stopMetricsSnapshot, takeMetricsSnapshot } from './monitoring/metrics-snapshot.js';
+import { startDeskShortlist, stopDeskShortlist, planDeskShortlist, fileDeskShortlist } from './monitoring/desk-shortlist.js';
 import {
   computePromotionScore,
   prominenceForTier,
@@ -297,6 +298,39 @@ app.post('/admin/metrics-snapshot', async (_req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[Metrics] Manual snapshot failed: ${message}`);
+    res.status(503).json({ ok: false, error: message });
+  }
+});
+
+/**
+ * Manual run of the Injury Desk shortlist, outside its newsletter cadence. Plans
+ * and returns the picks; files them only on an explicit {"dry_run": false}.
+ * Does not touch the scheduled run's record of which issue it has done.
+ *
+ * Gated by requireAdminSecret via app.use('/admin', …).
+ */
+app.post('/admin/desk-shortlist', async (req, res) => {
+  const dryRun = req.body?.dry_run !== false;
+  try {
+    const plan = await planDeskShortlist();
+    const result = dryRun ? { filed: 0, failed: 0 } : await fileDeskShortlist(plan);
+    res.status(result.failed === 0 ? 200 : 502).json({
+      ok: result.failed === 0,
+      dry_run: dryRun,
+      ...result,
+      picks: plan.picks.map((p) => ({
+        athlete: p.post.athlete_name,
+        sport: p.post.sport,
+        injury_type: p.post.injury_type,
+        post_id: p.post.id,
+        entity_id: p.entity_id,
+        score: p.score,
+        reasons: p.reasons,
+      })),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[DeskShortlist] Manual run failed: ${message}`);
     res.status(503).json({ ok: false, error: message });
   }
 });
@@ -736,6 +770,10 @@ async function start(): Promise<void> {
     console.log('[Server] RETURN_DETECT_ENABLED=false — return detector not started');
   }
 
+  // Injury Desk shortlist: files PROPOSED candidates before each newsletter
+  // issue. The MD still accepts, writes and publishes.
+  startDeskShortlist();
+
   // Ledger resolution ingest. Default LEDGER_INGEST_MODE is shadow: it reads
   // and logs, and files nothing until the mode is set to on. Even then it files
   // PROPOSALS only; the physician confirms every resolution.
@@ -750,6 +788,7 @@ function shutdown(): void {
   stopApprovalSync();
   stopRosterSync();
   stopMetricsSnapshot();
+  stopDeskShortlist();
   stopReturnDetector();
   stopLedgerIngest();
   disconnectAll()
