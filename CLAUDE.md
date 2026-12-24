@@ -981,6 +981,37 @@ volume after a change here. Fixture: `tests/fixtures/return-watch-responses.json
 recorded by `src/scripts/record-return-watch-fixture.ts` (free text redacted —
 this repo is public).
 
+### The Injury Desk shortlist
+
+Until 2026-12-24 **nothing proposed a new desk candidate**. `computePromotionScore`
+ran only behind the MD's Promote button and Return Watch, so all 7 candidates ever
+filed were manual. Wiring that score up would not have helped: over 2026-09-15..12-24
+its 55 bar passed 68 athletes, 4 of them SEVERE. It is 40% tier and 35% conflict and
+knows nothing about the injury, so tier-1 hamstring strains scored 63 and a tier-2
+quadriceps tendon rupture 53.
+
+`src/monitoring/desk-shortlist.ts` files the best 3-5 as PROPOSED `NEW_POST`
+candidates before each Arthrokinetix issue. It never accepts, drafts or publishes.
+- **It ranks and has no score bar** (`desk-shortlist-ranking.ts`): injury class (45, 32
+  or 20), athlete tier (30, 18 or 6), story (recurrence, IR, playing through it, conflict;
+  capped at 25), minus 15 when the injury was over 90 days old. An injury with no class
+  is never proposed. One pick per injury class.
+- **Only classes marked `recurs` count episodes.** Two dates on one ACL tear are two
+  readings of one injury.
+- **Cadence:** every 14 days from `DESK_SHORTLIST_ANCHOR_DATE` (2026-12-15, issue 001).
+  The window opens on the Thursday, five days before the issue, New York time. The issue
+  date is claimed in social_state BEFORE filing, because a run that filed and then failed
+  to record itself would add another batch every hour.
+- **Any failed or truncated read writes nothing.** The candidate upsert is keyed on the
+  thread, so an unread list could overwrite an open Return Watch proposal.
+- Excluded: an athlete or thread with an open or accepted candidate, one dismissed in the
+  last 60 days, one promoted in the last 180.
+
+`DESK_SHORTLIST_MODE=off|shadow|on`, default `on`. `POST /admin/desk-shortlist` plans at
+any time and files only on `{"dry_run": false}`. Re-verify with
+`src/scripts/desk-shortlist-dryrun.ts` (`--now=` replays). The story lines say "our
+coverage mentions" because they are regexes over model prose, not verified facts.
+
 ### AequOs Reference Rule
 The commercial AequOs CTA appears ONLY when `content_type = 'DEEP_DIVE'`
 **and** `subject_kind = 'INJURY_TYPE'`, on the final post/cast only, and on the
