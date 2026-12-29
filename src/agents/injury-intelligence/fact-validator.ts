@@ -32,6 +32,8 @@ export interface ResolvedPlayerInfo {
   prominence_tier: number | null;
   confidence: 'exact' | 'normalized' | 'ambiguous' | 'miss';
   match_count: number;
+  /** ESPN roster abbreviation. Absent from an mcp that predates the field. */
+  position?: string | null;
 }
 
 export type ValidationCode =
