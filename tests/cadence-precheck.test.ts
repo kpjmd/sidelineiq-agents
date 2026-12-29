@@ -143,7 +143,7 @@ describe('wiring', () => {
   it('runs after the thread manager and before the agent call', () => {
     const thread = poller.indexOf('await resolveThreadAndDates(event, validation, dedup)');
     const check = poller.indexOf('await runCadencePrecheck(');
-    const agent = poller.indexOf('await processInjuryEvent(classified, dedup.existingPostId, thread)');
+    const agent = poller.indexOf('await processInjuryEvent(classified, dedup.existingPostId, thread, rosterPosition)');
     expect(thread).toBeGreaterThan(-1);
     expect(check).toBeGreaterThan(thread);
     expect(agent).toBeGreaterThan(check);

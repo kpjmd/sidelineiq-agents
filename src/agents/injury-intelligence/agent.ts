@@ -19,6 +19,12 @@ import type {
   SportKey,
 } from '../../types.js';
 import { BRAND_NAME, BRAND_WINDOW_PHRASE, rebrandPersona } from '../../config/brand.js';
+import {
+  POSITION_MISMATCH_CODE,
+  buildPositionLine,
+  findPositionMismatch,
+  positionLabel,
+} from './athlete-position.js';
 import { HEADLINE_MAX, fitHeadline } from '../../utils/content-formatter.js';
 
 /** fitHeadline, logged when it actually cuts, so the over-limit rate stays visible. */
@@ -383,6 +389,8 @@ export interface DeepDiveInput {
   count: number;
   athletes: string[];
   teams: string[];
+  /** Roster abbreviations, index-aligned with `athletes`; null where unknown. */
+  positions?: Array<string | null>;
 }
 
 /**
@@ -437,7 +445,9 @@ function getClient(): Anthropic {
 export async function processInjuryEvent(
   classified: ClassificationResult,
   parentPostId?: string,
-  thread?: InjuryThreadContext
+  thread?: InjuryThreadContext,
+  /** The athlete's roster abbreviation (rosterPositionFor). Unknown tells the model to state none. */
+  position?: string | null
 ): Promise<InjuryPostContent | null> {
   const raw = classified.raw_event;
   const context = `${classified.athlete_name} (${classified.sport}/${classified.team})`;
@@ -484,13 +494,15 @@ ${thread.approximate_date ? `Only an approximate date is known: ${thread.approxi
 `
       : '';
 
+    const positionLine = buildPositionLine(classified.sport, position);
+
     const userMessage = threadBlock + `Process this injury event into a structured post.
 
 Sport: ${classified.sport}
 Athlete: ${classified.athlete_name}
 Team: ${classified.team}
 Injury (raw): ${classified.injury_description}
-${raw.team_timeline ? `Team-reported timeline: ${raw.team_timeline}` : 'Team timeline: not reported'}
+${positionLine ? `${positionLine}\n` : ''}${raw.team_timeline ? `Team-reported timeline: ${raw.team_timeline}` : 'Team timeline: not reported'}
 Source: ${raw.source_url}
 Reported at: ${raw.reported_at.toISOString()}
 Current date: ${today}
@@ -714,9 +726,11 @@ export async function processDeepDive(input: DeepDiveInput): Promise<InjuryPostC
     );
     const system = sections.join('');
 
-    const athleteList = input.athletes.slice(0, 5).map((a, i) =>
-      `${i + 1}. ${a}${input.teams[i] ? ` (${input.teams[i]})` : ''}`
-    ).join('\n');
+    const athleteList = input.athletes.slice(0, 5).map((a, i) => {
+      const position = positionLabel(input.sport, input.positions?.[i]);
+      const details = [input.teams[i], position].filter(Boolean).join(', ');
+      return `${i + 1}. ${a}${details ? ` (${details})` : ''}`;
+    }).join('\n');
 
     const primaryAthlete = input.athletes[0] || 'Multiple Athletes';
     const primaryTeam = input.teams[0] || 'Various';
@@ -729,6 +743,7 @@ Recent occurrences: ${input.count} cases in the last reporting window
 
 Athletes affected:
 ${athleteList}
+Where a position is listed it comes from the team roster and is authoritative. Never call an athlete anything else, and where none is listed do not state or imply one.
 
 Write an in-depth clinical breakdown of "${input.injury_type}" as it affects ${input.sport} athletes. This is an educational deep-dive, not a breaking news post. Center the analysis on the injury type with these athletes as real-world context.
 
@@ -787,6 +802,16 @@ Emit your final answer via the emit_injury_post tool with content_type: DEEP_DIV
       reviewFlags.push('rtp_monotonicity_violation');
       console.warn(`[Agent] RTP monotonicity violation for ${context} — routing to MD review`);
     }
+    // A DEEP_DIVE always goes to review; the flag tells the reviewer what to fix.
+    const deepDiveText = `${String(toolInput.headline ?? '')}. ${String(toolInput.clinical_summary ?? '')}`;
+    input.athletes.slice(0, 5).forEach((athlete, i) => {
+      const m = findPositionMismatch(deepDiveText, athlete, input.sport, input.positions?.[i], {
+        singleAthlete: false,
+      });
+      if (!m) return;
+      reviewFlags.push(`${POSITION_MISMATCH_CODE}(${m.athlete}: post says ${m.stated}, roster says ${m.roster})`);
+      console.warn(`[Agent] position mismatch for ${context}: ${m.athlete} called ${m.stated}, roster ${m.roster}`);
+    });
 
     const post: InjuryPostContent = {
       athlete_name: primaryAthlete,

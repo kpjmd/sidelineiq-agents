@@ -643,6 +643,32 @@ projection is frozen and the post is formatted, preferring the resolver at
 probable/confirmed. Without that, the elapsed time a reader sees and
 `projected_return_date` are measured from different dates.
 
+### The position comes from the roster, then is checked
+
+Until 2026-12-29 no position reached either writing prompt, and the model guessed.
+Romello Height, a defensive end, published as a "wide receiver". A census found 15 of 590
+published NFL posts wrong, across 9 athletes; 11 of the 15 had been routed to review. On Height's
+event the model wrote "receiver" in 5 of 6 runs with no position and was right in 6 of 6 with
+one. The source is no defence: Tyler Loop's said "kicker" and the post said "running back",
+because the classifier rewrites the description before the writer sees it.
+
+`src/agents/injury-intelligence/athlete-position.ts` holds both halves:
+- **The prompt line.** `web_resolve_player` returns `position`, and both `processInjuryEvent`
+  and `processDeepDive` carry it. Unknown tells the model to state none. `rosterPositionFor`
+  returns null for an ambiguous player and when the resolved player is not the athlete the post
+  is about (name drift): a wrong authoritative position is worse than none.
+- **The check.** A stated position in another family forces `position_mismatch(…)`,
+  downgradable through `MD_REVIEW_ANNOTATE_ONLY_CODES`. Edge rusher, defensive end, defensive
+  tackle and linebacker are one family; cornerback and safety are another; in the NBA only guard
+  vs center contradicts. So a wrong name inside a family passes.
+
+It reads a position only when tied to the athlete's name or opening a sentence, because most
+position words in a post are comparisons. PL gets the prompt line and no check. UFC gets neither.
+**Agents before mcp is safe but mute**: with no `position` field every post is told to state none.
+
+Observable: `position_mismatch=`. Re-verify with `src/scripts/position-dryrun.ts`. Known errors
+missed must be zero, and every flag marked NEW must be a real error when read.
+
 ### Elapsed time in prose is computed, then checked
 
 The prompt required a statement of elapsed time and supplied no number, so the model

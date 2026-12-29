@@ -1,7 +1,9 @@
-import { isServerAvailable } from '../utils/mcp-client-manager.js';
+import { callTool, isServerAvailable } from '../utils/mcp-client-manager.js';
 import { listAllPosts } from '../utils/web-posts.js';
 import { processDeepDive } from '../agents/injury-intelligence/agent.js';
-import { publishInjuryPost } from '../utils/publishing-pipeline.js';
+import { rosterPositionFor } from '../agents/injury-intelligence/athlete-position.js';
+import type { ResolvedPlayerInfo } from '../agents/injury-intelligence/fact-validator.js';
+import { extractMCPErrorMessage, isMCPError, publishInjuryPost } from '../utils/publishing-pipeline.js';
 import {
   DEEP_DIVE_COOLDOWN_MS,
   DEEP_DIVE_LOOKBACK_MS,
@@ -90,6 +92,32 @@ async function findTopInjuryType(): Promise<DeepDiveCandidate | null> {
   });
 }
 
+/**
+ * Roster positions for the athletes a DEEP_DIVE names, index-aligned. A failed or
+ * ambiguous lookup is null, which tells the model to state no position.
+ */
+export async function lookupPositions(
+  candidate: Pick<DeepDiveCandidate, 'sport' | 'athletes'>,
+): Promise<Array<string | null>> {
+  return Promise.all(
+    candidate.athletes.slice(0, 5).map(async (name) => {
+      try {
+        const res = await callTool('web', 'web_resolve_player', { name, sport: candidate.sport });
+        if (isMCPError(res)) throw new Error(extractMCPErrorMessage(res));
+        const text = (res as { content?: Array<{ text?: string }> })?.content?.[0]?.text;
+        const parsed = JSON.parse(text ?? '{}') as { player?: ResolvedPlayerInfo | null };
+        return rosterPositionFor(parsed.player, name);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn(
+          `[DeepDive] position lookup failed for ${name} (${candidate.sport}) at ${new Date().toISOString()}: ${message}`,
+        );
+        return null;
+      }
+    }),
+  );
+}
+
 async function runDeepDiveCycle(): Promise<void> {
   console.log('[DeepDive] Starting scheduled deep-dive check...');
 
@@ -103,7 +131,10 @@ async function runDeepDiveCycle(): Promise<void> {
     `[DeepDive] Top injury type: "${aggregate.injury_type}" [key=${aggregate.canonical_key}] (${aggregate.count} athletes, sport: ${aggregate.sport}) — generating DEEP_DIVE`
   );
 
-  const post = await processDeepDive(aggregate);
+  const post = await processDeepDive({
+    ...aggregate,
+    positions: await lookupPositions(aggregate),
+  });
   if (!post) {
     console.error('[DeepDive] Agent returned null — check logs for details');
     return;

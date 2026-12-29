@@ -16,6 +16,11 @@ import {
   namesDayInMonth,
   type ApproximateDate,
 } from '../agents/injury-intelligence/approximate-date.js';
+import {
+  POSITION_MISMATCH_CODE,
+  findPositionMismatch,
+  rosterPositionFor,
+} from '../agents/injury-intelligence/athlete-position.js';
 import { checkElapsedClaims, extractElapsedClaims } from '../agents/injury-intelligence/elapsed-claims.js';
 import {
   checkReturnedBeforeReport,
@@ -398,6 +403,7 @@ interface PollSummary {
   date_carryover_review: number;
   timeline_anchor_review: number;
   elapsed_claim_mismatch: number;
+  position_mismatch: number;
   already_back: number;
   timeline_anchor_annotated: number;
   date_carryover_annotated: number;
@@ -806,6 +812,33 @@ export function shouldForceElapsedClaimReview(
     force: !annotateOnly,
     annotate: annotateOnly,
     detail: `prose ${Math.round(first.weeks)}w vs computed ${first.computed_weeks}w`,
+  };
+}
+
+/**
+ * Force MD review when the post gives the athlete a position the roster
+ * contradicts. Naming variants (edge rusher / defensive end / linebacker) and an
+ * unknown roster position never fire. Downgradeable without a deploy via
+ * MD_REVIEW_ANNOTATE_ONLY_CODES. See athlete-position.ts.
+ */
+export function shouldForcePositionReview(
+  post: Pick<InjuryPostContent, 'headline' | 'clinical_summary' | 'athlete_name' | 'sport'>,
+  position: string | null | undefined,
+  env: string | undefined = process.env.MD_REVIEW_ANNOTATE_ONLY_CODES,
+): { fires: boolean; force: boolean; annotate: boolean; detail?: string } {
+  const m = findPositionMismatch(
+    `${post.headline ?? ''}. ${post.clinical_summary ?? ''}`,
+    post.athlete_name,
+    post.sport as SportKey,
+    position,
+  );
+  if (!m) return { fires: false, force: false, annotate: false };
+  const annotateOnly = parseAnnotateOnlyCodes(env).has(POSITION_MISMATCH_CODE);
+  return {
+    fires: true,
+    force: !annotateOnly,
+    annotate: annotateOnly,
+    detail: `post says ${m.stated}, roster says ${m.roster}`,
   };
 }
 
@@ -1377,6 +1410,7 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
     date_carryover_review: 0,
     timeline_anchor_review: 0,
     elapsed_claim_mismatch: 0,
+    position_mismatch: 0,
     already_back: 0,
     timeline_anchor_annotated: 0,
     date_carryover_annotated: 0,
@@ -1976,7 +2010,8 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
       }
 
       budget.agentCalls++;
-      const post = await processInjuryEvent(classified, dedup.existingPostId, thread);
+      const rosterPosition = rosterPositionFor(validation.resolvedPlayer, classified.athlete_name);
+      const post = await processInjuryEvent(classified, dedup.existingPostId, thread, rosterPosition);
       if (!post) {
         summary.errors++;
         continue;
@@ -2094,6 +2129,19 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
         console.log(
           `[Poller] ${sport} — elapsed time mismatch (annotate-only) — ${context} — ${elapsedGate.detail}`,
         );
+      }
+
+      const positionGate = shouldForcePositionReview(post, rosterPosition);
+      if (positionGate.fires) {
+        summary.position_mismatch++;
+        console.warn(
+          `[Poller] ${sport} — position mismatch for ${context}: ${positionGate.detail} — ` +
+            (positionGate.force ? 'routing to MD review' : 'annotate-only'),
+        );
+      }
+      if (positionGate.force) {
+        const code = `${POSITION_MISMATCH_CODE}(${positionGate.detail})`;
+        forceMDReviewReason = forceMDReviewReason ? `${forceMDReviewReason},${code}` : code;
       }
 
       // ── Content-type drift re-check (see checkContentTypeDrift) ──────
@@ -2262,7 +2310,7 @@ export async function pollSport(sport: SportKey): Promise<PollSummary> {
   }
 
   console.log(
-    `[Poller] ${sport} — summary: fetched=${summary.fetched} pre_filtered=${summary.pre_filtered} classified+=${summary.classified_positive} dropped_sig=${summary.dropped_significance} date_carry_review=${summary.date_carryover_review} date_carry_annot=${summary.date_carryover_annotated} date_settled=${summary.date_resolution_skipped} date_write_fail=${summary.thread_date_write_failed} date_yr_diverge=${summary.date_year_divergence} tl_anchor_review=${summary.timeline_anchor_review} tl_anchor_annot=${summary.timeline_anchor_annotated} elapsed_mismatch=${summary.elapsed_claim_mismatch} already_back=${summary.already_back} dropped_concussion=${summary.dropped_concussion} name_drift=${summary.athlete_name_drift} reanchored=${summary.athlete_reanchored} drift_spelling=${summary.athlete_drift_spelling} surname_ref=${summary.athlete_surname_ref} ct_drift=${summary.content_type_drift} dropped_fact=${summary.dropped_fact_validation} out_of_scope=${summary.dropped_out_of_coverage} precheck_skip=${summary.precheck_skipped} precheck_would=${summary.precheck_would_skip} precheck_miss=${summary.precheck_miss} soft_fact=${summary.soft_failed_fact_validation} deferred=${summary.deferred} promoted=${summary.promoted_from_defer} would_promote=${summary.would_promote_from_defer} expired=${summary.expired_from_defer} defer_q=${summary.defer_queue_size} dupes=${summary.duplicates} published=${summary.published} review=${summary.pending_review} review_unfiled=${summary.review_unfiled} review_supp=${summary.review_suppressed} reject_supp=${summary.rejection_suppressed} superseded=${summary.superseded} skipped=${summary.skipped} capped=${summary.capped} source_err=${summary.source_errors} classifier_err=${summary.classifier_errors} errors=${summary.errors}`
+    `[Poller] ${sport} — summary: fetched=${summary.fetched} pre_filtered=${summary.pre_filtered} classified+=${summary.classified_positive} dropped_sig=${summary.dropped_significance} date_carry_review=${summary.date_carryover_review} date_carry_annot=${summary.date_carryover_annotated} date_settled=${summary.date_resolution_skipped} date_write_fail=${summary.thread_date_write_failed} date_yr_diverge=${summary.date_year_divergence} tl_anchor_review=${summary.timeline_anchor_review} tl_anchor_annot=${summary.timeline_anchor_annotated} elapsed_mismatch=${summary.elapsed_claim_mismatch} position_mismatch=${summary.position_mismatch} already_back=${summary.already_back} dropped_concussion=${summary.dropped_concussion} name_drift=${summary.athlete_name_drift} reanchored=${summary.athlete_reanchored} drift_spelling=${summary.athlete_drift_spelling} surname_ref=${summary.athlete_surname_ref} ct_drift=${summary.content_type_drift} dropped_fact=${summary.dropped_fact_validation} out_of_scope=${summary.dropped_out_of_coverage} precheck_skip=${summary.precheck_skipped} precheck_would=${summary.precheck_would_skip} precheck_miss=${summary.precheck_miss} soft_fact=${summary.soft_failed_fact_validation} deferred=${summary.deferred} promoted=${summary.promoted_from_defer} would_promote=${summary.would_promote_from_defer} expired=${summary.expired_from_defer} defer_q=${summary.defer_queue_size} dupes=${summary.duplicates} published=${summary.published} review=${summary.pending_review} review_unfiled=${summary.review_unfiled} review_supp=${summary.review_suppressed} reject_supp=${summary.rejection_suppressed} superseded=${summary.superseded} skipped=${summary.skipped} capped=${summary.capped} source_err=${summary.source_errors} classifier_err=${summary.classifier_errors} errors=${summary.errors}`
   );
   for (const line of drainLlmUsageLines(sport)) console.log(line);
   return summary;
